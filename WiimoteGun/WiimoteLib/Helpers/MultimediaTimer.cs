@@ -1,72 +1,108 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading.Tasks;
+using System.Threading;
 
-namespace WiimoteLib.Helpers {
-	public class MultimediaTimer {
-		private int _interval;
+namespace WiimoteLib.Helpers
+{
+    public class MultimediaTimer
+    {
+        private readonly int _interval;
+        private readonly ElapsedTimerDelegate _elapsedTimerHandler;
+        private readonly object _sync = new object();
+        private int _callbackRunning;
+        private int _timerId;
+        private bool _periodStarted;
+        private TimerEventHandler _handler;
 
-#pragma warning disable CS0169
-		private ElapsedTimer3Delegate _elapsedTimer3Handler;
-#pragma warning restore CS0169
+        public MultimediaTimer(int intervalMS, ElapsedTimerDelegate callback)
+        {
+            if (intervalMS <= 0) throw new ArgumentOutOfRangeException("intervalMS");
+            _interval = intervalMS;
+            _elapsedTimerHandler = callback ?? throw new ArgumentNullException("callback");
+        }
 
-		private ElapsedTimerDelegate _elapsedTimerHandler;
+        public delegate void ElapsedTimerDelegate();
 
-		public MultimediaTimer(int intervalMS, ElapsedTimerDelegate callback) {
-			_interval = intervalMS;
+        private void TimerHandler(int id, int msg, IntPtr user, int dw1, int dw2)
+        {
+            if (Interlocked.CompareExchange(ref _callbackRunning, 1, 0) != 0)
+                return;
 
-			_elapsedTimerHandler = callback;
-		}
+            try
+            {
+                if (_timerId != 0)
+                    _elapsedTimerHandler();
+            }
+            catch (Exception ex)
+            {
+                // A native timer callback must never escape into the multimedia thread.
+                Debug.WriteLine("[MultimediaTimer] Callback error: " + ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _callbackRunning, 0);
+            }
+        }
 
-		~MultimediaTimer() {
+        public void Start()
+        {
+            lock (_sync)
+            {
+                if (_timerId != 0) return;
+                if (!_periodStarted)
+                {
+                    int periodResult = TimeBeginPeriod(1);
+                    if (periodResult != 0)
+                        throw new InvalidOperationException("timeBeginPeriod failed with error " + periodResult);
+                    _periodStarted = true;
+                }
 
-		}
+                _handler = new TimerEventHandler(TimerHandler);
+                _timerId = timeSetEvent(_interval, 0, _handler, IntPtr.Zero, EVENT_TYPE);
+                if (_timerId == 0)
+                {
+                    TimeEndPeriod(1);
+                    _periodStarted = false;
+                    _handler = null;
+                    throw new InvalidOperationException("timeSetEvent failed.");
+                }
+            }
+        }
 
-		public delegate void ElapsedTimerDelegate();
+        public void Stop()
+        {
+            lock (_sync)
+            {
+                int timerId = _timerId;
+                _timerId = 0;
+                if (timerId != 0)
+                    TimeKillEvent(timerId);
+                _handler = null;
 
-		public delegate void ElapsedTimer3Delegate(int tick, TimeSpan span);
+                if (_periodStarted)
+                {
+                    TimeEndPeriod(1);
+                    _periodStarted = false;
+                }
+            }
+        }
 
-		//private delegate void TestEventHandler(int tick, TimeSpan span);
+        private delegate void TimerEventHandler(int id, int msg, IntPtr user, int dw1, int dw2);
 
-		private void Timer3Handler(int id, int msg, IntPtr user, int dw1, int dw2) {
+        private const int TIME_PERIODIC = 1;
+        private const int EVENT_TYPE = TIME_PERIODIC;
 
-			_elapsedTimerHandler();
+        [DllImport("winmm.dll")]
+        private static extern int timeSetEvent(int delay, int resolution, TimerEventHandler handler, IntPtr user, int eventType);
 
-		}
+        [DllImport("winmm.dll", EntryPoint = "timeKillEvent")]
+        private static extern int TimeKillEvent(int id);
 
-		public void Start() {
-			TimeBeginPeriod(1);
-			mHandler = new TimerEventHandler(Timer3Handler);
-			mTimerId = timeSetEvent(_interval, 0, mHandler, IntPtr.Zero, EVENT_TYPE);
-			mTestStart = DateTime.Now;
-		}
+        [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+        private static extern int TimeBeginPeriod(int msec);
 
-		public void Stop() {
-			int err = TimeKillEvent(mTimerId);
-			TimeEndPeriod(1);
-			mTimerId = 0;
-		}
-
-		private int mTimerId;
-		private TimerEventHandler mHandler;
-		private DateTime mTestStart;
-
-		// P/Invoke declarations
-		private delegate void TimerEventHandler(int id, int msg, IntPtr user, int dw1, int dw2);
-
-		private const int TIME_PERIODIC = 1;
-		private const int EVENT_TYPE = TIME_PERIODIC;// + 0x100;  // TIME_KILL_SYNCHRONOUS causes a hang ?!
-		[DllImport("winmm.dll")]
-		private static extern int timeSetEvent(int delay, int resolution,
-												TimerEventHandler handler, IntPtr user, int eventType);
-		[DllImport("winmm.dll", EntryPoint = "timeKillEvent")]
-		private static extern int TimeKillEvent(int id);
-		[DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
-		private static extern int TimeBeginPeriod(int msec);
-		[DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
-		private static extern int TimeEndPeriod(int msec);
-	}
+        [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+        private static extern int TimeEndPeriod(int msec);
+    }
 }

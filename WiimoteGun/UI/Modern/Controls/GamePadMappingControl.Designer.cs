@@ -26,6 +26,8 @@
             this.tabControlSettings = new System.Windows.Forms.TabControl();
             this.tabPageMappings = new System.Windows.Forms.TabPage();
             this.grpAxes = new System.Windows.Forms.GroupBox();
+            this.chkInvertIRYAxis = new System.Windows.Forms.CheckBox();
+            this.chkInvertNunchukYAxis = new System.Windows.Forms.CheckBox();
             this.cboNunchukAxis = new System.Windows.Forms.ComboBox();
             this.lblNunchukAxis = new System.Windows.Forms.Label();
             this.cboIRAxis = new System.Windows.Forms.ComboBox();
@@ -50,6 +52,7 @@
             this.btnDeleteProfile = new System.Windows.Forms.Button();
             this.btnSelectExe = new System.Windows.Forms.Button();
             this.chkAutoLoad = new System.Windows.Forms.CheckBox();
+            this.chkHideLoadNotification = new System.Windows.Forms.CheckBox();
             this.chkIsEmulator = new System.Windows.Forms.CheckBox();
             this.chkIsFolder = new System.Windows.Forms.CheckBox();
             this.chkIsSystem = new System.Windows.Forms.CheckBox();
@@ -79,6 +82,7 @@
             this.pnlProfile.Controls.Add(this.btnOpenFolder);
             this.pnlProfile.Controls.Add(this.btnSelectExe);
             this.pnlProfile.Controls.Add(this.chkAutoLoad);
+            this.pnlProfile.Controls.Add(this.chkHideLoadNotification);
             this.pnlProfile.Controls.Add(this.chkIsEmulator);
             this.pnlProfile.Controls.Add(this.chkIsFolder);
             this.pnlProfile.Controls.Add(this.chkIsSystem);
@@ -208,6 +212,18 @@
             this.chkAutoLoad.Text = "Auto-Load";
             this.chkAutoLoad.UseVisualStyleBackColor = true;
             this.chkAutoLoad.CheckedChanged += new System.EventHandler(this.ChkAutoLoad_CheckedChanged);
+            // 
+            // chkHideLoadNotification
+            // 
+            this.chkHideLoadNotification.AutoSize = true;
+            this.chkHideLoadNotification.ForeColor = System.Drawing.Color.White;
+            this.chkHideLoadNotification.Location = new System.Drawing.Point(5, 62);
+            this.chkHideLoadNotification.Name = "chkHideLoadNotification";
+            this.chkHideLoadNotification.Size = new System.Drawing.Size(143, 19);
+            this.chkHideLoadNotification.TabIndex = 10;
+            this.chkHideLoadNotification.Text = "Hide load notification";
+            this.chkHideLoadNotification.UseVisualStyleBackColor = true;
+            this.chkHideLoadNotification.CheckedChanged += new System.EventHandler(this.ChkHideLoadNotification_CheckedChanged);
             // 
             // chkIsEmulator
             // 
@@ -350,6 +366,8 @@
             // 
             // grpAxes
             // 
+            this.grpAxes.Controls.Add(this.chkInvertNunchukYAxis);
+            this.grpAxes.Controls.Add(this.chkInvertIRYAxis);
             this.grpAxes.Controls.Add(this.cboNunchukAxis);
             this.grpAxes.Controls.Add(this.lblNunchukAxis);
             this.grpAxes.Controls.Add(this.cboIRAxis);
@@ -363,6 +381,26 @@
             this.grpAxes.TabStop = false;
             this.grpAxes.Text = "Analog Sticks Mapping";
             // 
+            // chkInvertIRYAxis
+            // 
+            this.chkInvertIRYAxis.AutoSize = true;
+            this.chkInvertIRYAxis.Location = new System.Drawing.Point(365, 25);
+            this.chkInvertIRYAxis.Name = "chkInvertIRYAxis";
+            this.chkInvertIRYAxis.Size = new System.Drawing.Size(85, 19);
+            this.chkInvertIRYAxis.TabIndex = 0;
+            this.chkInvertIRYAxis.Text = "Invert Y";
+            this.chkInvertIRYAxis.UseVisualStyleBackColor = true;
+            // 
+            // chkInvertNunchukYAxis
+            // 
+            this.chkInvertNunchukYAxis.AutoSize = true;
+            this.chkInvertNunchukYAxis.Location = new System.Drawing.Point(365, 60);
+            this.chkInvertNunchukYAxis.Name = "chkInvertNunchukYAxis";
+            this.chkInvertNunchukYAxis.Size = new System.Drawing.Size(85, 19);
+            this.chkInvertNunchukYAxis.TabIndex = 2;
+            this.chkInvertNunchukYAxis.Text = "Invert Y";
+            this.chkInvertNunchukYAxis.UseVisualStyleBackColor = true;
+            // 
             // cboNunchukAxis
             // 
             this.cboNunchukAxis.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(50)))), ((int)(((byte)(50)))), ((int)(((byte)(50)))));
@@ -373,7 +411,7 @@
             this.cboNunchukAxis.FormattingEnabled = true;
             this.cboNunchukAxis.Location = new System.Drawing.Point(200, 60);
             this.cboNunchukAxis.Name = "cboNunchukAxis";
-            this.cboNunchukAxis.Size = new System.Drawing.Size(200, 23);
+            this.cboNunchukAxis.Size = new System.Drawing.Size(150, 23);
             this.cboNunchukAxis.TabIndex = 3;
             // 
             // lblNunchukAxis
@@ -396,7 +434,7 @@
             this.cboIRAxis.FormattingEnabled = true;
             this.cboIRAxis.Location = new System.Drawing.Point(200, 25);
             this.cboIRAxis.Name = "cboIRAxis";
-            this.cboIRAxis.Size = new System.Drawing.Size(200, 23);
+            this.cboIRAxis.Size = new System.Drawing.Size(150, 23);
             this.cboIRAxis.TabIndex = 1;
             // 
             // lblIRAxis
@@ -596,6 +634,8 @@
         private System.Windows.Forms.ComboBox cboIRAxis;
         private System.Windows.Forms.Label lblNunchukAxis;
         private System.Windows.Forms.ComboBox cboNunchukAxis;
+        private System.Windows.Forms.CheckBox chkInvertIRYAxis;
+        private System.Windows.Forms.CheckBox chkInvertNunchukYAxis;
         private System.Windows.Forms.GroupBox grpButtons;
         private System.Windows.Forms.FlowLayoutPanel flowLayoutPanelButtons;
         private System.Windows.Forms.Button btnApply;
@@ -609,6 +649,7 @@
         private System.Windows.Forms.Button btnDeleteProfile;
         private System.Windows.Forms.Button btnSelectExe;
         private System.Windows.Forms.CheckBox chkAutoLoad;
+        private System.Windows.Forms.CheckBox chkHideLoadNotification;
         private System.Windows.Forms.CheckBox chkIsEmulator;
         private System.Windows.Forms.CheckBox chkIsFolder;
         private System.Windows.Forms.CheckBox chkIsSystem;

@@ -53,6 +53,7 @@ namespace WiimoteGun.Controls
         // State (EN/FR: État)
         private string _currentExecutable;
         private string _currentExecutablePath;
+        private bool _hideLoadNotification;
         private int _currentPlayer = 1;
         private bool _isAssignMode = false;
         private string _waitingForButton = null;
@@ -396,6 +397,9 @@ namespace WiimoteGun.Controls
             _toast = new TransientToast(this);
             if (txtProfileName != null) txtProfileName.Click += (s, e) => ShowVirtualKeyboard(txtProfileName);
             WireEmulatorCheckboxes();
+            _esToolTips.SetToolTip(chkHideLoadNotification,
+                "Hide only the profile-load notification for this profile. Other notifications and the global setting are unchanged.\r\n" +
+                "FR : Masque uniquement la notification de chargement de ce profil. Les autres notifications et le réglage global sont inchangés.");
             
             // Set FlatAppearance properties (Designer doesn't support all)
             // (EN/FR: Définir propriétés d'apparence)
@@ -2216,6 +2220,7 @@ namespace WiimoteGun.Controls
                 var profile = new RemapProfile
                 {
                     ProfileName = profileName,
+                    HideLoadNotification = chkHideLoadNotification.Checked,
                     P1Mappings = new PlayerMappings(),
                     P2Mappings = new PlayerMappings(),
                     P3Mappings = new PlayerMappings(),
@@ -2424,6 +2429,7 @@ namespace WiimoteGun.Controls
                 
                 if (profile != null)
                 {
+                    chkHideLoadNotification.Checked = profile.HideLoadNotification;
                     if (profile.P1Mappings != null) Options.Instance.P1Mappings.CopyFrom(profile.P1Mappings);
                     if (profile.P2Mappings != null) Options.Instance.P2Mappings.CopyFrom(profile.P2Mappings);
                     if (profile.P3Mappings != null) Options.Instance.P3Mappings.CopyFrom(profile.P3Mappings);
@@ -2474,6 +2480,11 @@ namespace WiimoteGun.Controls
             {
                 MessageBox.Show(this.FindForm(), $"Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private void ChkHideLoadNotification_CheckedChanged(object sender, EventArgs e)
+        {
+            _hideLoadNotification = chkHideLoadNotification.Checked;
         }
 
         private void ChkAutoLoad_CheckedChanged(object sender, EventArgs e)

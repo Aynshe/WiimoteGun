@@ -71,6 +71,7 @@ namespace WiimoteGun
         }
 
         private const string FILE_EXT = ".log";
+        internal const long MaxLogFileBytes = 3L * 1024L * 1024L;
         private readonly string datetimeFormat;
         private readonly string logFilename;
 
@@ -79,11 +80,22 @@ namespace WiimoteGun
         /// If log file does not exist, it will be created automatically.
         /// </summary>
         private SimpleLogger()
+            : this(GetDefaultLogFilename())
+        {
+        }
+
+        internal SimpleLogger(string logFilePath)
         {
             datetimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
-            logFilename = Path.ChangeExtension(System.Reflection.Assembly.GetEntryAssembly().Location, FILE_EXT);
-
+            logFilename = logFilePath;
             CheckRotation();
+        }
+
+        private static string GetDefaultLogFilename()
+        {
+            var entryAssembly = System.Reflection.Assembly.GetEntryAssembly();
+            string assemblyPath = entryAssembly != null ? entryAssembly.Location : System.Reflection.Assembly.GetExecutingAssembly().Location;
+            return Path.ChangeExtension(assemblyPath, FILE_EXT);
         }
 
         /// <summary>
@@ -170,34 +182,47 @@ namespace WiimoteGun
         {
             try
             {
-                if (File.Exists(logFilename))
+                if (!File.Exists(logFilename) || new FileInfo(logFilename).Length < MaxLogFileBytes)
+                    return;
+
+                // EN/FR: close the current handle BEFORE renaming the file. Keeping it open
+                // makes File.Move fail on Windows and was the cause of unbounded log growth.
+                StreamWriter writer = _writer;
+                _writer = null;
+                if (writer != null)
                 {
-                    // Rotate if log exceeds 1.5 MB (EN/FR: Rotation si log dépasse 1.5 Mo)
-                    if (new FileInfo(logFilename).Length > 1.5 * 1024 * 1024)
-                    {
-                        string prevLog = logFilename + ".old";
-                        try
-                        {
-                            if (File.Exists(prevLog))
-                                File.Delete(prevLog);
-
-                            File.Move(logFilename, prevLog);
-
-                            // EN/FR: recreate the writer on the fresh file (the current handle
-                            // points to the renamed .old inode).
-                            // (FR: recréer l'écrivain sur le nouveau fichier — le handle courant
-                            //  pointe sur l'inode .old renommé.)
-                            if (_writer != null)
-                            {
-                                try { _writer.Dispose(); } catch { }
-                                _writer = null;
-                            }
-                        }
-                        catch { }
-                    }
+                    try { writer.Flush(); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine("SimpleLogger flush before rotation failed for '" + logFilename + "': " + ex); }
+                    try { writer.Dispose(); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine("SimpleLogger close before rotation failed for '" + logFilename + "': " + ex); }
                 }
+
+                RotateLogFiles(logFilename);
+                _linesSinceFlush = 0;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("SimpleLogger rotation failed for '" + logFilename + "': " + ex);
+            }
+        }
+
+        private static void RotateLogFiles(string logFilePath)
+        {
+            string legacyLog = logFilePath + ".old";
+            string old1Log = logFilePath + ".old1";
+            string old2Log = logFilePath + ".old2";
+
+            if (File.Exists(old2Log)) File.Delete(old2Log);
+            if (File.Exists(old1Log)) File.Move(old1Log, old2Log);
+
+            // EN/FR: preserve the previous single-generation format during the first rotation.
+            if (File.Exists(legacyLog))
+            {
+                if (!File.Exists(old2Log)) File.Move(legacyLog, old2Log);
+                else File.Delete(legacyLog);
+            }
+
+            File.Move(logFilePath, old1Log);
         }
 
         private void WriteLine(string text, bool append = true)

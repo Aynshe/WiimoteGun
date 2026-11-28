@@ -468,6 +468,8 @@ namespace WiimoteGun
                 // EN: One-time migration flag: null/empty = not yet migrated, "2.3.5.26" = already migrated
                 // FR: Flag de migration unique : null/vide = pas encore migré, "2.3.5.26" = déjà migré
                 MpDisableMigratedVersion = null;
+
+                DisableDolphinBarHidBlocklist = true;
             }
         }
 
@@ -480,6 +482,7 @@ namespace WiimoteGun
         public System.Collections.Generic.List<WiimoteCalibration> SavedCalibrations = new System.Collections.Generic.List<WiimoteCalibration>();
 
         private static Options _instance;
+        private static readonly object _saveLock = new object();
 
         public static Options Load()
         {
@@ -903,34 +906,73 @@ namespace WiimoteGun
                     SimpleLogger.Instance.Threshold = _instance.LoggingLevel;
                 }
 
+                HidTransportSettings.Refresh(_instance);
                 return _instance;
             }
         }
 
         public void Save()
         {
-            try 
-            { 
-                 string xml = this.ToXml();
-                 string filename = GetSettingsFilename();
-                 File.WriteAllText(filename, xml); 
-                 SimpleLogger.Instance.Info(string.Format("Options saved to: {0} (Size: {1} bytes)", filename, xml.Length));
-                 // Log a snippet of the XML to verify hotkeys (searching for HotkeyProfileP1)
-                 // (EN/FR: Logger un extrait du XML pour vérifier les hotkeys)
-                 int index = xml.IndexOf("<HotkeyProfileP1>");
-                 if (index >= 0)
-                 {
-                     int end = xml.IndexOf("</HotkeyProfileP1>", index);
-                     if (end > index)
-                     {
-                         string snippet = xml.Substring(index, Math.Min(500, end - index)); // First 500 chars of profile
-                         SimpleLogger.Instance.Info("HotkeyProfileP1 XML Check: " + snippet.Replace("\r", "").Replace("\n", ""));
-                     }
-                 }
+            lock (_saveLock)
+            {
+                try
+                {
+                    string xml = this.ToXml();
+                    string filename = GetSettingsFilename();
+                    WriteTextAtomically(filename, xml);
+                    HidTransportSettings.Refresh(this);
+
+                    SimpleLogger.Instance.Info(string.Format("Options saved atomically to: {0} (Size: {1} bytes)", filename, xml.Length));
+                    int index = xml.IndexOf("<HotkeyProfileP1>");
+                    if (index >= 0)
+                    {
+                        int end = xml.IndexOf("</HotkeyProfileP1>", index);
+                        if (end > index)
+                        {
+                            string snippet = xml.Substring(index, Math.Min(500, end - index));
+                            SimpleLogger.Instance.Info("HotkeyProfileP1 XML Check: " + snippet.Replace("\r", "").Replace("\n", ""));
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SimpleLogger.Instance.Error("Failed to save settings atomically: " + ex.ToString());
+                }
             }
-            catch (Exception ex)
-            { 
-                SimpleLogger.Instance.Error("Failed to save settings: " + ex.ToString());
+        }
+
+        internal static void WriteTextAtomically(string filename, string content)
+        {
+            string temporaryFile = filename + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                for (int attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        using (var stream = new FileStream(temporaryFile, FileMode.Create, FileAccess.Write, FileShare.None))
+                        using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                        {
+                            writer.Write(content);
+                            writer.Flush();
+                            stream.Flush(true);
+                        }
+
+                        if (File.Exists(filename))
+                            File.Replace(temporaryFile, filename, filename + ".bak", true);
+                        else
+                            File.Move(temporaryFile, filename);
+                        break;
+                    }
+                    catch (IOException) when (attempt < 2)
+                    {
+                        System.Threading.Thread.Sleep(50);
+                    }
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(temporaryFile)) File.Delete(temporaryFile); } catch { }
             }
         }
 
@@ -988,8 +1030,19 @@ namespace WiimoteGun
         [DefaultValue(LogLevel.INFO)]
         public LogLevel LoggingLevel { get; set; }
 
+        private int _monitorId;
+
         [DefaultValue(0)]
-        public int MonitorId { get; set; }
+        public int MonitorId
+        {
+            get { return _monitorId; }
+            set
+            {
+                if (_monitorId == value) return;
+                _monitorId = value;
+                ScreenGeometryCache.Invalidate();
+            }
+        }
         
         [DefaultValue(-1)]
         public float CalibrationTop { get; set; }
@@ -1783,8 +1836,24 @@ namespace WiimoteGun
         // Mouse Mode (SendInput vs RawInput) (EN/FR: Mode Souris (SendInput vs RawInput))
         [DefaultValue(MouseMode.RawInput)]
         public MouseMode DefaultMouseMode { get; set; }
+
+        private bool _useBinaryHidTransport = true;
+
+        public bool UseBinaryHidTransport
+        {
+            get { return _useBinaryHidTransport; }
+            set
+            {
+                if (_useBinaryHidTransport == value) return;
+                _useBinaryHidTransport = value;
+                HidTransportSettings.Refresh(this);
+            }
+        }
         
 
+
+        [DefaultValue(true)]
+        public bool DisableDolphinBarHidBlocklist { get; set; }
 
         // Auto-lock VMulti devices to Player 1 and 2 (EN/FR: Verrouiller auto périphériques VMulti aux Player 1 et 2)
         // When enabled, VMulti2 (VID_002F) is locked to P1 and VMulti1 (VID_00FF) is locked to P2

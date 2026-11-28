@@ -39,6 +39,7 @@ namespace WiimoteGun.Core
         private static bool _offline;                  // [V56f] The check FAILED (no internet / DNS / timeout)
         private static string _latestVersion;
         private static string _downloadUrl;
+        private static string _downloadSha256;
         private static string _releaseUrl = ReleasesPageUrl;
         private static string _error;
 
@@ -64,6 +65,9 @@ namespace WiimoteGun.Core
 
         /// <summary>EN: Direct download URL of the release asset (.7z). FR: URL de téléchargement direct de l'asset de release (.7z).</summary>
         public static string DownloadUrl { get { lock (_lock) { return _downloadUrl; } } }
+
+        /// <summary>EN: Expected SHA-256 from the release sidecar. FR: SHA-256 attendu depuis le sidecar de release.</summary>
+        public static string DownloadSha256 { get { lock (_lock) { return _downloadSha256; } } }
 
         /// <summary>EN: GitHub releases page URL. FR: URL de la page des releases GitHub.</summary>
         public static string ReleaseUrl { get { lock (_lock) { return _releaseUrl; } } }
@@ -127,7 +131,7 @@ namespace WiimoteGun.Core
                     bool prerelease = preVal != null && preVal.Type == JsonValue.JsonType.Boolean && preVal.Bool;
 
                     // EN/FR: Find the asset whose name starts with "Wiimote4Guns_"
-                    string assetName = null, assetUrl = null;
+                    string assetName = null, assetUrl = null, assetDigest = null;
                     JsonValue assets = release.Get("assets");
                     if (assets != null && assets.Type == JsonValue.JsonType.Array && assets.Items != null)
                     {
@@ -141,6 +145,7 @@ namespace WiimoteGun.Core
 
                             assetName = name;
                             assetUrl = asset.GetString("browser_download_url", "");
+                            assetDigest = Security.ReleaseSecurity.NormalizeSha256(asset.GetString("digest", ""));
                             break;
                         }
                     }
@@ -169,12 +174,60 @@ namespace WiimoteGun.Core
                     Version current = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
 
                     bool update = latest > current;
+                    string expectedSha256 = assetDigest;
+
+                    if (update && expectedSha256 == null)
+                    {
+                        string hashAssetUrl = null;
+                        foreach (JsonValue asset in assets.Items)
+                        {
+                            string name = asset.GetString("name", "");
+                            if (string.Equals(name, assetName + ".sha256", StringComparison.OrdinalIgnoreCase))
+                            {
+                                hashAssetUrl = asset.GetString("browser_download_url", "");
+                                break;
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(hashAssetUrl))
+                        {
+                            lock (_lock)
+                            {
+                                _error = "Missing GitHub digest and SHA-256 sidecar for " + assetName;
+                                _latestVersion = latestStr;
+                                _downloadUrl = assetUrl;
+                                _releaseUrl = htmlUrl;
+                                _updateAvailable = false;
+                            }
+                            SimpleLogger.Instance.Warning("[AppUpdate] Update blocked: " + _error);
+                            return;
+                        }
+
+                        try
+                        {
+                            expectedSha256 = Security.ReleaseSecurity.NormalizeSha256(DownloadString(hashAssetUrl));
+                        }
+                        catch (Exception ex)
+                        {
+                            lock (_lock) { _error = "SHA-256 sidecar download failed: " + ex.Message; _updateAvailable = false; }
+                            SimpleLogger.Instance.Warning("[AppUpdate] " + _error);
+                            return;
+                        }
+
+                        if (expectedSha256 == null)
+                        {
+                            lock (_lock) { _error = "Invalid SHA-256 sidecar for " + assetName; _updateAvailable = false; }
+                            SimpleLogger.Instance.Warning("[AppUpdate] " + _error);
+                            return;
+                        }
+                    }
 
                     lock (_lock)
                     {
                         _updateAvailable = update;
                         _latestVersion = latestStr;
                         _downloadUrl = assetUrl;
+                        _downloadSha256 = expectedSha256;
                         _releaseUrl = htmlUrl;
                     }
 

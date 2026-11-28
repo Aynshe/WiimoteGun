@@ -28,7 +28,7 @@ namespace WiimoteGun
 #if DEBUG
                 MessageBox.Show(ex.Message);
 #endif
-          //      SimpleLogger.Instance.Error("InputList error : " + ex.Message);
+                System.Diagnostics.Debug.WriteLine(ex.Message);
             }
 
             return null;

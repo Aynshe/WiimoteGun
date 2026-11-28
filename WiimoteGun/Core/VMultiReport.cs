@@ -398,84 +398,61 @@ namespace WiimoteGun.VMulti
         // Embed a mouse report (EN/FR: Intégrer un rapport souris)
         public void EmbedMouseReport(VMultiMouseReport mouseReport)
         {
-            ReportLength = (byte)Marshal.SizeOf(typeof(VMultiMouseReport));
-            
-            IntPtr ptr = Marshal.AllocHGlobal(ReportLength);
-            try
-            {
-                Marshal.StructureToPtr(mouseReport, ptr, false);
-                Marshal.Copy(ptr, Data, 0, ReportLength);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(ptr);
-            }
+            EmbedStruct(mouseReport, Marshal.SizeOf(typeof(VMultiMouseReport)));
         }
 
         // Embed a keyboard report (EN/FR: Intégrer un rapport clavier)
         public void EmbedKeyboardReport(VMultiKeyboardReport keyboardReport)
         {
-            ReportLength = (byte)Marshal.SizeOf(typeof(VMultiKeyboardReport));
-            
-            IntPtr ptr = Marshal.AllocHGlobal(ReportLength);
-            try
-            {
-                Marshal.StructureToPtr(keyboardReport, ptr, false);
-                Marshal.Copy(ptr, Data, 0, ReportLength);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(ptr);
-            }
+            EmbedStruct(keyboardReport, Marshal.SizeOf(typeof(VMultiKeyboardReport)));
         }
 
         // Embed a relative mouse report (EN/FR: Intégrer un rapport souris relative)
         public void EmbedRelativeMouseReport(VMultiRelativeMouseReport relativeMouseReport)
         {
-            ReportLength = (byte)Marshal.SizeOf(typeof(VMultiRelativeMouseReport));
-            
-            IntPtr ptr = Marshal.AllocHGlobal(ReportLength);
-            try
-            {
-                Marshal.StructureToPtr(relativeMouseReport, ptr, false);
-                Marshal.Copy(ptr, Data, 0, ReportLength);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(ptr);
-            }
+            EmbedStruct(relativeMouseReport, Marshal.SizeOf(typeof(VMultiRelativeMouseReport)));
         }
 
         // Embed a gamepad report (EN/FR: Intégrer un rapport gamepad)
         public void EmbedGamepadReport(VMultiGamepadReport gamepadReport)
         {
-            ReportLength = (byte)Marshal.SizeOf(typeof(VMultiGamepadReport));
-            
-            IntPtr ptr = Marshal.AllocHGlobal(ReportLength);
+            EmbedStruct(gamepadReport, Marshal.SizeOf(typeof(VMultiGamepadReport)));
+        }
+
+        private void EmbedStruct<T>(T report, int reportLength) where T : struct
+        {
+            if (Data == null) Data = new byte[63];
+            ReportLength = (byte)reportLength;
+            Array.Clear(Data, 0, Data.Length);
+
+            GCHandle pinned = GCHandle.Alloc(Data, GCHandleType.Pinned);
             try
             {
-                Marshal.StructureToPtr(gamepadReport, ptr, false);
-                Marshal.Copy(ptr, Data, 0, ReportLength);
+                Marshal.StructureToPtr(report, pinned.AddrOfPinnedObject(), false);
             }
             finally
             {
-                Marshal.FreeHGlobal(ptr);
+                pinned.Free();
             }
         }
 
         // Convert to byte array for HID write (EN/FR: Convertir en tableau d'octets pour écriture HID)
         public byte[] ToByteArray()
         {
-            byte[] result = new byte[Size];
-            result[0] = ReportID;
-            result[1] = ReportLength;
-            
+            return ToByteArray(new byte[Size]);
+        }
+
+        public byte[] ToByteArray(byte[] destination)
+        {
+            if (destination == null) throw new ArgumentNullException("destination");
+            if (destination.Length < Size) throw new ArgumentException("The report buffer must contain at least 65 bytes.", "destination");
+
+            Array.Clear(destination, 0, Size);
+            destination[0] = ReportID;
+            destination[1] = ReportLength;
             if (Data != null)
-            {
-                Array.Copy(Data, 0, result, 2, Math.Min(Data.Length, 63));
-            }
-            
-            return result;
+                Array.Copy(Data, 0, destination, 2, Math.Min(Data.Length, 63));
+            return destination;
         }
     }
 }

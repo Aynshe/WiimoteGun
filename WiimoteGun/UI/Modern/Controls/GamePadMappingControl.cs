@@ -34,6 +34,7 @@ namespace WiimoteGun.Controls
         // [V48] Association currently displayed for the selected profile (per-profile sync)
         // (EN/FR: Association actuellement affichée pour le profil sélectionné (synchro par profil))
         private GameProfileMapping _linkedMapping;
+        private bool _hideLoadNotification;
 
         // [V50] Remembered manual selection (advanced association) - avoids double prompts
         // (EN/FR: Sélection manuelle mémorisée (association avancée) - évite les demandes en double)
@@ -60,6 +61,9 @@ namespace WiimoteGun.Controls
             InitializeDataSources();
             _toast = new TransientToast(this);
             WireEmulatorCheckboxes();
+            _toolTip.SetToolTip(chkHideLoadNotification,
+                "Hide only the profile-load notification for this profile. Other notifications and the global setting are unchanged.\r\n" +
+                "FR : Masque uniquement la notification de chargement de ce profil. Les autres notifications et le réglage global sont inchangés.");
         }
 
         private void WireEmulatorCheckboxes()
@@ -346,8 +350,8 @@ namespace WiimoteGun.Controls
         private void InitializeModernAxes()
         {
             // Create labels to replace ComboBoxes in grpAxes
-            lblIRAxisValue = CreateModernSelectorLabel(new Point(200, 25), new Size(200, 24));
-            lblNunchukAxisValue = CreateModernSelectorLabel(new Point(200, 60), new Size(200, 24));
+            lblIRAxisValue = CreateModernSelectorLabel(new Point(200, 25), new Size(150, 24));
+            lblNunchukAxisValue = CreateModernSelectorLabel(new Point(200, 60), new Size(150, 24));
 
             grpAxes.Controls.Add(lblIRAxisValue);
             grpAxes.Controls.Add(lblNunchukAxisValue);
@@ -361,6 +365,25 @@ namespace WiimoteGun.Controls
                 var mappings = Options.Instance.GetGamePadMappingsForPlayer(_currentPlayer);
                 if (mappings != null) mappings.NunchukJoystickAxis = val;
             });
+
+            chkInvertIRYAxis.CheckedChanged += (s, e) =>
+            {
+                var mappings = Options.Instance.GetGamePadMappingsForPlayer(_currentPlayer);
+                if (mappings != null) mappings.InvertIRSensorYAxis = chkInvertIRYAxis.Checked;
+            };
+
+            chkInvertNunchukYAxis.CheckedChanged += (s, e) =>
+            {
+                var mappings = Options.Instance.GetGamePadMappingsForPlayer(_currentPlayer);
+                if (mappings != null) mappings.InvertNunchukJoystickYAxis = chkInvertNunchukYAxis.Checked;
+            };
+
+            _toolTip.SetToolTip(chkInvertIRYAxis,
+                "Invert the IR sensor Y direction independently of the Nunchuk. Disabled by default.\r\n" +
+                "FR : Inverse la direction Y du capteur IR indépendamment du Nunchuk. Désactivé par défaut.");
+            _toolTip.SetToolTip(chkInvertNunchukYAxis,
+                "Invert the Nunchuk joystick Y direction independently of the IR sensor. Disabled by default.\r\n" +
+                "FR : Inverse la direction Y du joystick Nunchuk indépendamment du capteur IR. Désactivé par défaut.");
         }
 
         private Label CreateModernSelectorLabel(Point loc, Size size)
@@ -707,6 +730,12 @@ namespace WiimoteGun.Controls
 
                 // EN/FR: [V56d] Re-register the static tooltips (moved from the constructor
                 // path so they survive the tooltip recreation)
+                _toolTip.SetToolTip(chkInvertIRYAxis,
+                    "Invert the IR sensor Y direction independently of the Nunchuk. Disabled by default.\r\n" +
+                    "FR : Inverse la direction Y du capteur IR indépendamment du Nunchuk. Désactivé par défaut.");
+                _toolTip.SetToolTip(chkInvertNunchukYAxis,
+                    "Invert the Nunchuk joystick Y direction independently of the IR sensor. Disabled by default.\r\n" +
+                    "FR : Inverse la direction Y du joystick Nunchuk indépendamment du capteur IR. Désactivé par défaut.");
                 _toolTip.SetToolTip(chkIsEmulator,
                     "Check when the selected EXE is an EMULATOR.\r\n" +
                     "WiimoteGun will then use the GAME (file or folder) launched by this emulator\r\n" +
@@ -804,25 +833,17 @@ namespace WiimoteGun.Controls
                 var profile = RemapProfileManager.LoadGamePadProfile(relativePath);
                 if (profile != null)
                 {
-                    // Apply to current options memory
-                    // (EN/FR: Appliquer à la mémoire des options actuelle)
-                    Options.Instance.P1GamePadMappings = profile.P1Mappings;
-                    Options.Instance.P2GamePadMappings = profile.P2Mappings;
-                    Options.Instance.P3GamePadMappings = profile.P3Mappings;
-                    Options.Instance.P4GamePadMappings = profile.P4Mappings;
-                    
-                    // Refresh UI
+                    chkHideLoadNotification.Checked = profile.HideLoadNotification;
+                    if (!Program.LoadGamePadProfileHot(relativePath, true))
+                    {
+                        MessageBox.Show(this.FindForm(), "Failed to apply GamePad profile.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+
                     LoadCurrentMappings();
-                    
-                    // Verify Auto-Load status
                     CheckAutoLoadStatus(relativePath);
-                    
-                    // Save to config (EN/FR: Sauvegarder dans la configuration)
-                    Options.Instance.Save();
-                    
                     UpdateStatusLabels(relativePath);
                     ShowToast($"Profile loaded: {profileName}");
-
                 }
             }
             catch (Exception ex)
@@ -843,6 +864,7 @@ namespace WiimoteGun.Controls
                  GamePadProfile defaultProfile = new GamePadProfile
                  {
                      ProfileName = "Default",
+                     HideLoadNotification = _hideLoadNotification,
                      P1Mappings = Options.Instance.P1GamePadMappings.Clone(),
                      P2Mappings = Options.Instance.P2GamePadMappings.Clone(),
                      P3Mappings = Options.Instance.P3GamePadMappings.Clone(),
@@ -875,6 +897,7 @@ namespace WiimoteGun.Controls
                     GamePadProfile profile = new GamePadProfile
                     {
                         ProfileName = input.InputValue,
+                        HideLoadNotification = _hideLoadNotification,
                         P1Mappings = Options.Instance.P1GamePadMappings.Clone(),
                         P2Mappings = Options.Instance.P2GamePadMappings.Clone(),
                         P3Mappings = Options.Instance.P3GamePadMappings.Clone(),
@@ -1223,6 +1246,11 @@ namespace WiimoteGun.Controls
             UpdateStatusLabels(profilePath);
         }
 
+        private void ChkHideLoadNotification_CheckedChanged(object sender, EventArgs e)
+        {
+            _hideLoadNotification = chkHideLoadNotification.Checked;
+        }
+
         private void ChkAutoLoad_CheckedChanged(object sender, EventArgs e)
         {
             if (_isUpdatingAutoLoad) return;
@@ -1380,6 +1408,8 @@ namespace WiimoteGun.Controls
             // Load Axes (Modern Labels)
             UpdateAxisLabel(lblIRAxisValue, mappings.IRSensorAxis);
             UpdateAxisLabel(lblNunchukAxisValue, mappings.NunchukJoystickAxis);
+            chkInvertIRYAxis.Checked = mappings.InvertIRSensorYAxis;
+            chkInvertNunchukYAxis.Checked = mappings.InvertNunchukJoystickYAxis;
 
             // Hide old ComboBoxes (EN/FR: Masquer anciennes ComboBox)
             cboIRAxis.Visible = false;
@@ -1540,7 +1570,7 @@ namespace WiimoteGun.Controls
 
             AddCheckBoxRow("IR as Mouse in Hybrid Mode", mappings.IRHybridAsMouse, (val) => mappings.IRHybridAsMouse = val);
             AddCheckBoxRow("Hybrid Toggle (EN/FR: Bascule Hybride)", mappings.HybridToggle, (val) => mappings.HybridToggle = val);
-            AddNumericRow("IR Anti-Deadzone (%)", (decimal)(mappings.IRAntiDeadzone * 100f), (val) => mappings.IRAntiDeadzone = (float)val / 100f);
+            AddNumericRow("IR Anti-Deadzone (%)", (decimal)(mappings.IRAntiDeadzone * 100f), (val) => mappings.IRAntiDeadzone = (float)val / 100f, 0.0m);
 
 
             // Load Buttons (Re-create controls to ensure fresh state)
@@ -2053,7 +2083,7 @@ namespace WiimoteGun.Controls
             cbo.SelectedIndex = 0;
         }
 
-        private void AddNumericRow(string labelText, decimal currentValue, Action<decimal> setter)
+        private void AddNumericRow(string labelText, decimal currentValue, Action<decimal> setter, decimal minimum = 0.1m)
         {
             Panel row = new Panel();
             row.Size = new Size(400, 28);
@@ -2071,7 +2101,7 @@ namespace WiimoteGun.Controls
             NumericUpDown num = new NumericUpDown();
             num.DecimalPlaces = 2;
             num.Increment = 0.1m;
-            num.Minimum = 0.1m;
+            num.Minimum = minimum;
             num.Maximum = 100.0m;
             num.BackColor = Color.FromArgb(50, 50, 50);
             num.ForeColor = Color.White;

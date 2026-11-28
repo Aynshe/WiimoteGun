@@ -10,6 +10,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using HIDMaestro;
+using WiimoteGun;
 
 // ============================================================================
 // HmHost - [V57d] Virtual HID host (UMDF2/HIDMaestro) for Wiimote4Guns.
@@ -127,7 +128,7 @@ internal static class Program
     //     COURANT. Stable à travers les vies à partir de maintenant (même clé = mêmes
     //     chemins au sein de la nouvelle famille).
     private const string GpKeyPrefix = "GPW";
-    private const string HostVersion = "3.1.7.2";
+    private const string HostVersion = "3.1.8.0";
     private const int PlayerCount = 4;
 
     // Report ids from vmulti.h (descriptor ships in profiles\wiimotegun-mkb.json)
@@ -137,11 +138,12 @@ internal static class Program
     // [V57g] vmulti Joystick report id (profiles\wiimotegun-gp-p*.json)
     private const byte RidJoystick = 0x06;
 
-    private static readonly object _gate = new object();
+    private static readonly object _lifecycleGate = new object();
+    private static readonly object[] _playerGates = { new object(), new object(), new object(), new object() };
     private static readonly object _logLock = new object();
     private static HMContext _ctx;
     private static readonly HMController[] _ctrl = new HMController[PlayerCount];
-    private static bool _active;
+    private static volatile bool _active;
 
     // [V57d] EN: Frame-loss watchdog. The driver only completes a pending read when the
     //     shared SeqNo CHANGES, so a report submitted while no read is armed is not
@@ -166,6 +168,10 @@ internal static class Program
     private static string _logPath;
     private static long _frameCount;
     private static long _parseFailCount;
+    private static DateTime _lastHeartbeatUtc = DateTime.MinValue;
+    private const int MaxPipeLineLength = 8192;
+    private static int _clientPid;
+    private static long _clientStartTimeUtcTicks;
 
     // [V57g] EN: Per-player gamepad devices (created only while the wiimote is in
     //     GamePad mode; the mouse/keyboard device above is independent). The identity
@@ -203,6 +209,14 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        for (int i = 0; i + 1 < args.Length; i++)
+        {
+            if (args[i].Equals("--client-pid", StringComparison.OrdinalIgnoreCase))
+                int.TryParse(args[i + 1], out _clientPid);
+            else if (args[i].Equals("--client-start", StringComparison.OrdinalIgnoreCase))
+                long.TryParse(args[i + 1], out _clientStartTimeUtcTicks);
+        }
+
         // [V83-UMDF2-VERIFY] EN: enable the SDK's own diag/timing logs BEFORE any SDK
         //     static initializer runs (DeviceOrchestrator reads HIDMAESTRO_DIAG once at
         //     type init), and remember the current file offsets so DrainSdkDiag only
@@ -326,7 +340,7 @@ internal static class Program
             new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
         ps.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            new SecurityIdentifier(WellKnownSidType.InteractiveSid, null),
             PipeAccessRights.ReadWrite, AccessControlType.Allow));
         // EN: .NET (Core) exposes the security-enabled constructor through
         //     NamedPipeServerStreamAcl (the classic ctor ignores security)
@@ -342,17 +356,53 @@ internal static class Program
         {
             using (pipe)
             {
-                var sr = new StreamReader(pipe, Encoding.UTF8, false, 8192, true);
+                if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint clientPid))
+                {
+                    Log("Pipe client rejected: GetNamedPipeClientProcessId failed.");
+                    return;
+                }
+
+                int pid = (int)clientPid;
+                bool serviceClient = IsServiceClient(pid);
+                bool appClient = serviceClient || IsRegisteredAppClient(pid);
+                if (!appClient)
+                {
+                    Log($"Pipe client PID {pid} rejected: not the service or the registered WiimoteGun process.");
+                    return;
+                }
+
+                var sr = new StreamReader(pipe, Encoding.UTF8, false, MaxPipeLineLength, true);
                 string line;
                 while (!_quit && (line = sr.ReadLine()) != null)
                 {
-                    string reply = ProcessLine(line.Trim());
-                    if (reply != null)
+                    if (line.Length > MaxPipeLineLength)
                     {
-                        byte[] payload = Encoding.UTF8.GetBytes(reply + "\n");
-                        pipe.Write(payload, 0, payload.Length);
-                        pipe.Flush();
+                        WritePipeReply(pipe, "ERR LINE_TOO_LONG");
+                        break;
                     }
+
+                    string trimmed = line.Trim();
+                    if (!serviceClient && trimmed == HmBinaryProtocol.Handshake)
+                    {
+                        if (pid != _clientPid)
+                        {
+                            WritePipeReply(pipe, "ERR FORBIDDEN");
+                            continue;
+                        }
+                        WritePipeReply(pipe, HmBinaryProtocol.HandshakeResponse);
+                        Log($"HM2 binary protocol enabled for PID {pid}.");
+                        RunBinaryLoop(pipe, pid);
+                        return;
+                    }
+                    if (!serviceClient && (pid != _clientPid || !IsFrameCommand(trimmed)))
+                    {
+                        WritePipeReply(pipe, "ERR FORBIDDEN");
+                        continue;
+                    }
+
+                    string reply = ProcessLine(trimmed);
+                    if (reply != null)
+                        WritePipeReply(pipe, reply);
                 }
             }
         }
@@ -363,6 +413,149 @@ internal static class Program
             Log("Connection ended: " + ex.GetType().Name + " " + ex.Message);
         }
     }
+
+    private static void WritePipeReply(NamedPipeServerStream pipe, string reply)
+    {
+        byte[] payload = Encoding.UTF8.GetBytes(reply + "\n");
+        pipe.Write(payload, 0, payload.Length);
+        pipe.Flush();
+    }
+
+    private static void RunBinaryLoop(NamedPipeServerStream pipe, int pid)
+    {
+        var header = new byte[HmBinaryProtocol.HeaderSize];
+        while (!_quit && pid == _clientPid && ReadExact(pipe, header, header.Length))
+        {
+            if (!HmBinaryProtocol.TryReadHeader(header, header.Length, out var type, out int player, out int payloadLength))
+            {
+                Log("HM2 connection closed: invalid header, version, player or payload length.");
+                return;
+            }
+
+            var payload = new byte[payloadLength];
+            if (payloadLength > 0 && !ReadExact(pipe, payload, payloadLength)) return;
+            ProcessBinaryFrame(type, player, payload);
+        }
+    }
+
+    private static bool ReadExact(Stream stream, byte[] buffer, int count)
+    {
+        int offset = 0;
+        while (offset < count)
+        {
+            int read = stream.Read(buffer, offset, count - offset);
+            if (read <= 0) return false;
+            offset += read;
+        }
+        return true;
+    }
+
+    private static void ProcessBinaryFrame(HmBinaryMessageType type, int player, byte[] payload)
+    {
+        switch (type)
+        {
+            case HmBinaryMessageType.Heartbeat:
+                _lastHeartbeatUtc = DateTime.UtcNow;
+                return;
+            case HmBinaryMessageType.MouseAbsolute:
+                SubmitMouseFrame(player, HmBinaryProtocol.GetInt32(payload, 0), HmBinaryProtocol.GetInt32(payload, 4),
+                    HmBinaryProtocol.GetInt32(payload, 8), HmBinaryProtocol.GetInt32(payload, 12), false);
+                return;
+            case HmBinaryMessageType.MouseRelative:
+                SubmitMouseFrame(player, HmBinaryProtocol.GetInt32(payload, 0), HmBinaryProtocol.GetInt32(payload, 4),
+                    HmBinaryProtocol.GetInt32(payload, 8), HmBinaryProtocol.GetInt32(payload, 12), true);
+                return;
+            case HmBinaryMessageType.Keyboard:
+                var keys = new byte[6];
+                for (int i = 0; i < keys.Length; i++) keys[i] = payload[4 + i];
+                SubmitKeyboardFrame(player, HmBinaryProtocol.GetInt32(payload, 0), keys);
+                return;
+            case HmBinaryMessageType.Gamepad:
+                SubmitGamepadFrame(player, HmBinaryProtocol.GetInt32(payload, 0), HmBinaryProtocol.GetInt32(payload, 4),
+                    HmBinaryProtocol.GetInt32(payload, 8), HmBinaryProtocol.GetInt32(payload, 12),
+                    HmBinaryProtocol.GetInt32(payload, 16), HmBinaryProtocol.GetInt32(payload, 20),
+                    HmBinaryProtocol.GetInt32(payload, 24));
+                return;
+            case HmBinaryMessageType.GamepadXInput:
+                SubmitGamepadXInputFrame(player, HmBinaryProtocol.GetInt32(payload, 0), HmBinaryProtocol.GetInt32(payload, 4),
+                    HmBinaryProtocol.GetInt32(payload, 8), HmBinaryProtocol.GetInt32(payload, 12),
+                    HmBinaryProtocol.GetInt32(payload, 16), HmBinaryProtocol.GetInt32(payload, 20),
+                    HmBinaryProtocol.GetInt32(payload, 24), HmBinaryProtocol.GetInt32(payload, 28));
+                return;
+        }
+    }
+
+    private static bool IsServiceClient(int pid)
+    {
+        try
+        {
+            string expectedPath = Path.GetFullPath(Path.Combine(
+                AppContext.BaseDirectory, "..", "WiimoteGun.Service.exe"));
+            using (var process = Process.GetProcessById(pid))
+            {
+                string path = process.MainModule?.FileName;
+                return path != null && string.Equals(Path.GetFullPath(path), expectedPath, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch { return false; }
+    }
+
+    private static bool IsRegisteredAppClient(int pid)
+    {
+        if (pid <= 0 || pid != _clientPid || _clientStartTimeUtcTicks <= 0) return false;
+        try
+        {
+            using (var process = Process.GetProcessById(pid))
+            {
+                return string.Equals(Path.GetFileName(process.MainModule?.FileName), "WiimoteGun.exe", StringComparison.OrdinalIgnoreCase) &&
+                       process.StartTime.ToUniversalTime().Ticks == _clientStartTimeUtcTicks;
+            }
+        }
+        catch { return false; }
+    }
+
+    private static bool IsFrameCommand(string line)
+    {
+        return line.Equals("HB", StringComparison.OrdinalIgnoreCase) ||
+               line.StartsWith("MOUSE:", StringComparison.OrdinalIgnoreCase) ||
+               line.StartsWith("MOUSER:", StringComparison.OrdinalIgnoreCase) ||
+               line.StartsWith("KEYS:", StringComparison.OrdinalIgnoreCase) ||
+               line.StartsWith("GPX:", StringComparison.OrdinalIgnoreCase) ||
+               line.StartsWith("GP:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string SetAuthorizedClient(string value)
+    {
+        string[] parts = value.Split(':');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out int pid) || !long.TryParse(parts[1], out long startTicks))
+            return "ERR INVALID_CLIENT_IDENTITY";
+
+        if (pid == 0 && startTicks == 0)
+        {
+            _clientPid = 0;
+            _clientStartTimeUtcTicks = 0;
+            return "OK CLIENT_CLEARED";
+        }
+
+        try
+        {
+            using (var process = Process.GetProcessById(pid))
+            {
+                bool valid = string.Equals(Path.GetFileName(process.MainModule?.FileName), "WiimoteGun.exe", StringComparison.OrdinalIgnoreCase) &&
+                             process.StartTime.ToUniversalTime().Ticks == startTicks;
+                if (!valid) return "ERR INVALID_CLIENT_IDENTITY";
+            }
+        }
+        catch (Exception ex) { return "ERR " + ex.Message; }
+
+        _clientPid = pid;
+        _clientStartTimeUtcTicks = startTicks;
+        Log($"Authorized frame client PID {pid}.");
+        return "OK CLIENT_REGISTERED";
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint clientProcessId);
 
     // ------------------------------------------------------------- protocol
 
@@ -426,8 +619,16 @@ internal static class Program
                     ? DeactivatePlayer(dp) : ParseFail(line);
             }
 
+            if (line.StartsWith("CLIENT_PID:", StringComparison.OrdinalIgnoreCase))
+                return SetAuthorizedClient(line.Substring("CLIENT_PID:".Length));
+
             switch (line.ToUpperInvariant())
             {
+                case "HB":
+                    if (_lastHeartbeatUtc == DateTime.MinValue)
+                        Log("Frame heartbeat received from the registered application.");
+                    _lastHeartbeatUtc = DateTime.UtcNow;
+                    return null;
                 case "PING":
                     Log("PING");
                     return "PONG " + HostVersion;
@@ -478,17 +679,17 @@ internal static class Program
             !TryParse(parts[4], out int btn) || !TryParse(parts[5], out int wheel))
             return ParseFail(line);
 
-        lock (_gate)
+        SubmitMouseFrame(p, x, y, btn, wheel, relative);
+        return null;
+    }
+
+    private static void SubmitMouseFrame(int p, int x, int y, int btn, int wheel, bool relative)
+    {
+        lock (_playerGates[p - 1])
         {
-            if (!_active) return null;
+            if (!_active) return;
             var c = _ctrl[p - 1];
-            if (c == null) return null;
-            // [V57h] EN: Mouse frames are dropped while the player's device carries the
-            //     kb-only descriptor (mouse hidden): report 0x03 is not declared there.
-            //     FR: Les frames souris sont abandonnées tant que le device du joueur porte
-            //     le descripteur kb-seul (souris masquée) : le rapport 0x03 n'y est pas
-            //     déclaré.
-            if (_kbOnly[p - 1]) return null;
+            if (c == null || _kbOnly[p - 1]) return;
 
             if (relative)
             {
@@ -519,7 +720,6 @@ internal static class Program
         }
 
         FrameCounted();
-        return null; // fire-and-forget: no reply for frame commands
     }
 
     // KEYS:<p>:<mods>:<k0,k1,...> (HID codes, empty list allowed)
@@ -529,13 +729,8 @@ internal static class Program
         if (parts.Length != 4 || !TryParse(parts[1], out int p) || p < 1 || p > PlayerCount)
             return ParseFail(line);
 
-        byte mods = unchecked((byte)(TryParse(parts[2], out int m) ? m : 0));
-        Span<byte> rep = stackalloc byte[9];
-        rep[0] = RidKeyboard;
-        rep[1] = mods;
-        rep[2] = 0;
-        for (int i = 3; i < 9; i++) rep[i] = 0;
-
+        int modifiers = TryParse(parts[2], out int m) ? m : 0;
+        var keyCodes = new byte[6];
         string keys = parts[3].Trim();
         if (keys.Length > 0)
         {
@@ -543,22 +738,33 @@ internal static class Program
             for (int i = 0; i < codes.Length && i < 6; i++)
             {
                 if (TryParse(codes[i], out int kc))
-                    rep[3 + i] = unchecked((byte)kc);
+                    keyCodes[i] = unchecked((byte)kc);
             }
         }
 
-        lock (_gate)
+        SubmitKeyboardFrame(p, modifiers, keyCodes);
+        return null;
+    }
+
+    private static void SubmitKeyboardFrame(int p, int modifiers, byte[] keyCodes)
+    {
+        Span<byte> rep = stackalloc byte[9];
+        rep[0] = RidKeyboard;
+        rep[1] = unchecked((byte)modifiers);
+        rep[2] = 0;
+        for (int i = 0; i < 6; i++) rep[3 + i] = keyCodes != null && i < keyCodes.Length ? keyCodes[i] : (byte)0;
+
+        lock (_playerGates[p - 1])
         {
-            if (!_active) return null;
+            if (!_active) return;
             var c = _ctrl[p - 1];
-            if (c == null) return null;
+            if (c == null) return;
             c.SubmitRawExtendedReport(rep);
             _lastKeysFrame[p - 1] = rep.ToArray();
             _lastKeysUtc[p - 1] = DateTime.UtcNow;
         }
 
         FrameCounted();
-        return null;
     }
 
     // ----------------------------------------------------- [V57g] gamepad frames
@@ -584,6 +790,12 @@ internal static class Program
             !TryParse(parts[8], out int buttons))
             return ParseFail(line);
 
+        SubmitGamepadFrame(p, throttle, x, y, hat, rx, ry, buttons);
+        return null;
+    }
+
+    private static void SubmitGamepadFrame(int p, int throttle, int x, int y, int hat, int rx, int ry, int buttons)
+    {
         throttle = Math.Max(0, Math.Min(255, throttle));
         x = Math.Max(-127, Math.Min(127, x));
         y = Math.Max(-127, Math.Min(127, y));
@@ -591,11 +803,11 @@ internal static class Program
         rx = Math.Max(0, Math.Min(255, rx));
         ry = Math.Max(0, Math.Min(255, ry));
 
-        lock (_gate)
+        lock (_playerGates[p - 1])
         {
-            if (!_active) return null;
+            if (!_active) return;
             var c = _gpCtrl[p - 1];
-            if (c == null || _gpIsXInput[p - 1]) return null; // no DInput gp device live
+            if (c == null || _gpIsXInput[p - 1]) return;
 
             Span<byte> rep = stackalloc byte[9];
             rep[0] = RidJoystick;
@@ -615,7 +827,6 @@ internal static class Program
         }
 
         FrameCounted();
-        return null; // fire-and-forget: no reply for frame commands
     }
 
     // GPX:<p>:<lx>:<ly>:<rx>:<ry>:<lt>:<rt>:<hat>:<buttons>  (XInput / Xbox 360 wired)
@@ -640,6 +851,12 @@ internal static class Program
             !TryParse(parts[8], out int hat) || !TryParse(parts[9], out int buttons))
             return ParseFail(line);
 
+        SubmitGamepadXInputFrame(p, lx, ly, rx, ry, lt, rt, hat, buttons);
+        return null;
+    }
+
+    private static void SubmitGamepadXInputFrame(int p, int lx, int ly, int rx, int ry, int lt, int rt, int hat, int buttons)
+    {
         const int Center = 32768;
         lx = Math.Max(0, Math.Min(65535, lx));
         ly = Math.Max(0, Math.Min(65535, ly));
@@ -649,15 +866,15 @@ internal static class Program
         rt = Math.Max(0, Math.Min(65535, rt));
         hat = Math.Max(0, Math.Min(8, hat));
 
-        lock (_gate)
+        lock (_playerGates[p - 1])
         {
-            if (!_active) return null;
+            if (!_active) return;
             var c = _gpCtrl[p - 1];
-            if (c == null || !_gpIsXInput[p - 1]) return null; // no XInput gp device live
+            if (c == null || !_gpIsXInput[p - 1]) return;
 
             var axes = _gpAxes[p - 1];
             var k = _gpAxisKeys[p - 1];
-            if (axes == null || k == null) return null; // axes not initialized (should not happen)
+            if (axes == null || k == null) return;
 
             axes[k[0]] = lx / 65535f;
             axes[k[1]] = ly / 65535f;
@@ -682,14 +899,13 @@ internal static class Program
         }
 
         FrameCounted();
-        return null; // fire-and-forget: no reply for frame commands
     }
 
     // ------------------------------------------------------- lifecycle
 
     private static string Activate()
     {
-        lock (_gate)
+        lock (_lifecycleGate)
         {
             if (_active)
                 return "OK ALREADY_ACTIVE";
@@ -759,7 +975,8 @@ internal static class Program
     //     création/suppression, exactement comme le flux enable/disable vmulti.
     private static string ActivatePlayer(int p)
     {
-        lock (_gate)
+        lock (_lifecycleGate)
+        lock (_playerGates[p - 1])
         {
             if (!_active)
                 return "ERR NOT_ACTIVATED";
@@ -817,7 +1034,8 @@ internal static class Program
 
     private static string DeactivatePlayer(int p)
     {
-        lock (_gate)
+        lock (_lifecycleGate)
+        lock (_playerGates[p - 1])
         {
             bool hadGp = _gpCtrl[p - 1] != null;
             if (_ctrl[p - 1] == null && !hadGp)
@@ -855,7 +1073,8 @@ internal static class Program
     //     routage REMOVE_MOUSE_Pn du service. ACTIVATE_P restaure le device mkb complet.
     private static string HideMouseForPlayer(int p)
     {
-        lock (_gate)
+        lock (_lifecycleGate)
+        lock (_playerGates[p - 1])
         {
             if (!_active)
                 return "ERR NOT_ACTIVATED";
@@ -901,9 +1120,10 @@ internal static class Program
     private static string DeactivateAllPlayers()
     {
         int n = 0;
-        lock (_gate)
+        lock (_lifecycleGate)
         {
             for (int i = 0; i < PlayerCount; i++)
+            lock (_playerGates[i])
             {
                 bool hadGp = _gpCtrl[i] != null;
                 if (_ctrl[i] == null && !hadGp)
@@ -971,7 +1191,8 @@ internal static class Program
         else if (parts[1].Trim().Equals("DINPUT", StringComparison.OrdinalIgnoreCase)) xinput = false;
         else return ParseFail("ACTIVATE_GP:" + args);
 
-        lock (_gate)
+        lock (_lifecycleGate)
+        lock (_playerGates[p - 1])
         {
             if (!_active)
                 return "ERR NOT_ACTIVATED";
@@ -1087,7 +1308,8 @@ internal static class Program
         if (!TryParse(args, out int p) || p < 1 || p > PlayerCount)
             return ParseFail("DEACTIVATE_GP:" + args);
 
-        lock (_gate)
+        lock (_lifecycleGate)
+        lock (_playerGates[p - 1])
         {
             if (_gpCtrl[p - 1] == null)
                 return "OK ALREADY_INACTIVE_GP" + p;
@@ -1157,11 +1379,12 @@ internal static class Program
 
     private static string Deactivate()
     {
-        lock (_gate)
+        lock (_lifecycleGate)
         {
             if (!_active)
                 return "OK ALREADY_INACTIVE";
             for (int i = 0; i < PlayerCount; i++)
+            lock (_playerGates[i])
             {
                 HMProfile cp = null;
                 try { cp = _ctx.GetProfile(_kbOnly[i] ? KbProfileIds[i] : ProfileIds[i]); } catch { }
@@ -1207,7 +1430,7 @@ internal static class Program
                 //     pleine tempête souris.
                 bool slowTick = (tick % 6 == 0);
                 tick++;
-                lock (_gate)
+                lock (_lifecycleGate)
                 {
                     if (!_active)
                         continue;
@@ -1216,7 +1439,7 @@ internal static class Program
                     //     (CM_Locate finds nothing, the dispose cleanup skips it silently) and
                     //     materializes seconds later as an "unknown device" (observed: P2's
                     //     node appeared only after the LAST player disconnected). This sweep
-                    //     catches those. It runs under _gate so no device creation can race,
+                    //     catches those. It runs under _lifecycleGate so no device creation can race,
                     //     and only evicts nodes WITHOUT a started HID child - a healthy live
                     //     device is always kept. With no leftovers the cost is ~100 CM_Locate
                     //     calls (sub-millisecond each).
@@ -1226,12 +1449,13 @@ internal static class Program
                     //     silencieusement) qui se matérialise quelques secondes plus tard en
                     //     « périphérique inconnu » (observé : le nœud P2 est apparu seulement
                     //     après la déconnexion du DERNIER joueur). Ce balayage les attrape.
-                    //     Il tourne sous _gate (aucune course avec une création) et n'évince
+                    //     Il tourne sous _lifecycleGate (aucune course avec une création) et n'évince
                     //     que les nœuds SANS fils HID démarré - un device sain est conservé.
                     if (tick % 400 == 0) // ~10 s backstop sweep (targeted re-checks handle the dispose case)
                         SweepLeftoverHmNodes();
                     DateTime now = DateTime.UtcNow;
                     for (int i = 0; i < PlayerCount; i++)
+                    lock (_playerGates[i])
                     {
                         var c = _ctrl[i];
                         if (c == null)
@@ -1301,9 +1525,10 @@ internal static class Program
     {
         try
         {
-            lock (_gate)
+            lock (_lifecycleGate)
             {
                 for (int i = 0; i < PlayerCount; i++)
+                lock (_playerGates[i])
                 {
                     HMProfile cp = null;
                     try { cp = _ctx.GetProfile(_kbOnly[i] ? KbProfileIds[i] : ProfileIds[i]); } catch { }
@@ -1741,10 +1966,52 @@ internal static class Program
         public IntPtr Reserved;
     }
 
+    // EN: Publish neutral keyboard/mouse input before destroying the live UMDF2 device.
+    // FR: Publie des entrées clavier/souris neutres avant de détruire le device UMDF2 vivant.
+    private static void NeutralizePlayerInputsForDispose(int p)
+    {
+        if (p < 1 || p > PlayerCount) return;
+        if (_ctrl[p - 1] == null) return;
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                SubmitKeyboardFrame(p, 0, new byte[0]);
+
+                byte[] lastMouse = _lastMouseFrame[p - 1];
+                bool hasAbsoluteMouse = lastMouse != null && lastMouse.Length >= 6;
+                if (hasAbsoluteMouse)
+                {
+                    int x = lastMouse[2] | (lastMouse[3] << 8);
+                    int y = lastMouse[4] | (lastMouse[5] << 8);
+                    SubmitMouseFrame(p, x, y, 0, 0, false);
+                }
+                else
+                {
+                    SubmitMouseFrame(p, 0, 0, 0, 0, true);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"P{p}: neutral input before dispose failed: {ex.Message}");
+                return;
+            }
+
+            if (attempt == 0)
+                Thread.Sleep(25);
+        }
+
+        _lastKeysFrame[p - 1] = null;
+        _lastMouseFrame[p - 1] = null;
+        Log($"P{p}: neutral keyboard/mouse submitted before dispose.");
+    }
+
     // EN: Dispose the player's controller AND clean its devnode (see CleanupNodeAfterDispose).
     // FR: Dispose le contrôleur du joueur ET nettoie son devnode (voir CleanupNodeAfterDispose).
     private static void DisposePlayerCtrl(int p, HMProfile profile)
     {
+        NeutralizePlayerInputsForDispose(p);
         try { _ctrl[p - 1]?.Dispose(); } catch { }
         _ctrl[p - 1] = null;
         CleanupNodeAfterDispose(profile, KeyFor(p), $"P{p}");

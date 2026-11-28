@@ -37,6 +37,10 @@ namespace W4G_Setup
         private static string _tempDir;
         private static string _sevenZipPath;
         private static string _logPath;
+        private static string _latestReleaseSha256;
+        private static WiimoteGun.FileUpdateTransaction _updateTransaction;
+        private static readonly System.Collections.Generic.Dictionary<string, string> _releaseSha256ByAssetName =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         [STAThread]
         static int Main(string[] args)
@@ -303,14 +307,35 @@ namespace W4G_Setup
                 }
                 if (string.IsNullOrEmpty(json)) { error = "Empty GitHub response."; return false; }
 
-                var assetRegex = new Regex(@"""browser_download_url""\s*:\s*""([^""]*Wiimote4Guns_[^""]*\.(?:7z|zip))""",
-                    RegexOptions.IgnoreCase);
-                var match = assetRegex.Match(json);
-                if (match.Success)
+                _latestReleaseSha256 = null;
+                _releaseSha256ByAssetName.Clear();
+                var releases = WiimoteGun.Core.JsonLite.Parse(json);
+                if (releases != null && releases.Type == WiimoteGun.Core.JsonValue.JsonType.Array)
                 {
-                    downloadUrl = match.Groups[1].Value;
-                    return true;
+                    foreach (var release in releases.Items)
+                    {
+                        var assets = release.Get("assets");
+                        if (assets == null || assets.Type != WiimoteGun.Core.JsonValue.JsonType.Array) continue;
+                        foreach (var asset in assets.Items)
+                        {
+                            string name = asset.GetString("name", "");
+                            if (!name.StartsWith("Wiimote4Guns_", StringComparison.OrdinalIgnoreCase) ||
+                                (!name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) &&
+                                 !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
+                                continue;
+
+                            string assetHash = WiimoteGun.Security.ReleaseSecurity.NormalizeSha256(asset.GetString("digest", ""));
+                            if (assetHash != null) _releaseSha256ByAssetName[name] = assetHash;
+
+                            if (downloadUrl == null)
+                            {
+                                downloadUrl = asset.GetString("browser_download_url", "");
+                                _latestReleaseSha256 = assetHash;
+                            }
+                        }
+                    }
                 }
+                if (!string.IsNullOrEmpty(downloadUrl)) return true;
                 error = "No Wiimote4Guns release asset found on GitHub.";
                 return false;
             }
@@ -329,25 +354,52 @@ namespace W4G_Setup
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 string archivePath;
+                string expectedSha256;
 
-                // [V61] EN: If the URL is actually a LOCAL FILE path (offline mode),
-                //     use it directly instead of downloading.
-                //     FR: Si l'URL est en fait un CHEMIN DE FICHIER LOCAL (mode offline),
-                //     l'utiliser directement au lieu de télécharger.
                 if (File.Exists(downloadUrl))
                 {
                     archivePath = downloadUrl;
+                    _releaseSha256ByAssetName.TryGetValue(Path.GetFileName(archivePath), out expectedSha256);
+                    if (expectedSha256 == null)
+                    {
+                        string sidecar = archivePath + ".sha256";
+                        if (!File.Exists(sidecar))
+                        {
+                            error = L(
+                                "No GitHub digest was found for this local archive. Stay online so Setup can retrieve it, or place " + Path.GetFileName(sidecar) + " next to the archive. The file must contain sha256:<64 hexadecimal characters> or only the 64 characters.",
+                                "Aucun digest GitHub pour cette archive locale. Restez en ligne pour que le setup le récupère, ou placez " + Path.GetFileName(sidecar) + " à côté de l’archive. Le fichier doit contenir sha256:<64 caractères hexadécimaux> ou seulement les 64 caractères.");
+                            return false;
+                        }
+                        expectedSha256 = WiimoteGun.Security.ReleaseSecurity.NormalizeSha256(File.ReadAllText(sidecar));
+                    }
                 }
                 else
                 {
+                    if (!WiimoteGun.Security.ReleaseSecurity.IsHttpsUrl(downloadUrl))
+                    {
+                        error = "The release URL must be an absolute HTTPS URL.";
+                        return false;
+                    }
                     string tempArchive = Path.Combine(_tempDir, "release" + Path.GetExtension(new Uri(downloadUrl).AbsolutePath));
+                    expectedSha256 = _latestReleaseSha256;
                     using (var wc = new WebClient())
                     {
                         wc.Headers.Add("User-Agent", "Wiimote4Guns-Setup");
+                        if (expectedSha256 == null)
+                            expectedSha256 = WiimoteGun.Security.ReleaseSecurity.NormalizeSha256(wc.DownloadString(downloadUrl + ".sha256"));
                         wc.DownloadFile(downloadUrl, tempArchive);
                     }
                     archivePath = tempArchive;
                 }
+
+                if (expectedSha256 == null)
+                {
+                    error = "No valid GitHub digest or SHA-256 sidecar is available for this release.";
+                    return false;
+                }
+                if (!WiimoteGun.Security.ReleaseSecurity.VerifyFileSha256(archivePath, expectedSha256, out error))
+                    return false;
+                Log("Release SHA-256 verified.");
 
                 // Extract
                 string extractDir = Path.Combine(_tempDir, "extracted");
@@ -406,26 +458,46 @@ namespace W4G_Setup
                     Log("WiimoteGun Helper service is RUNNING - WiimoteGun.Service.exe will be skipped.");
 
                 // Copy to target
+                _updateTransaction = new WiimoteGun.FileUpdateTransaction(targetDir, Path.Combine(_tempDir, "rollback"));
                 Directory.CreateDirectory(targetDir);
                 foreach (var item in Directory.GetFileSystemEntries(contentRoot))
                 {
                     string name = Path.GetFileName(item);
                     string target = Path.Combine(targetDir, name);
                     if (Directory.Exists(item))
-                        CopyDirectory(item, target, serviceRunning);
+                    {
+                        if (!CopyDirectory(item, target, serviceRunning))
+                        {
+                            error = "One or more files could not be copied; the installation is incomplete.";
+                            return false;
+                        }
+                    }
                     else if (ShouldSkipFile(item, serviceRunning))
                         Log("SKIPPED (service running): " + name);
-                    else
-                        CopyFileSafe(item, target);
+                    else if (!CopyFileSafe(item, target))
+                    {
+                        error = "File copy failed: " + name + "; the installation is incomplete.";
+                        return false;
+                    }
                 }
 
+                _updateTransaction.Commit();
+                _updateTransaction = null;
                 return true;
             }
             catch (Exception ex)
             {
+                RollbackSetupTransaction();
                 error = ex.Message;
                 return false;
             }
+        }
+
+        private static void RollbackSetupTransaction()
+        {
+            if (_updateTransaction == null) return;
+            try { _updateTransaction.Rollback(); } catch { }
+            _updateTransaction = null;
         }
 
         // ========== .NET 10 runtime ==========
@@ -496,7 +568,6 @@ namespace W4G_Setup
                     wc.Headers.Add("User-Agent", "Wiimote4Guns-Setup");
                     wc.DownloadFile(installerUrl, tempInstaller);
                 }
-
                 var psi = new ProcessStartInfo
                 {
                     FileName = tempInstaller,
@@ -719,21 +790,27 @@ namespace W4G_Setup
         ///     processus) : le fichier est loggué et ignoré au lieu d'annuler toute
         ///     l'installation (une install à moitié appliquée était le bug rapporté).
         /// </summary>
-        private static void CopyFileSafe(string source, string target)
+        private static bool CopyFileSafe(string source, string target)
         {
             try
             {
                 string dir = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.Copy(source, target, true);
+                if (_updateTransaction != null)
+                    _updateTransaction.CopyFile(source, target);
+                else
+                    File.Copy(source, target, true);
+                return true;
             }
             catch (Exception ex)
             {
-                Log("SKIPPED (copy failed - file in use?): " + Path.GetFileName(target) + " - " + ex.Message);
+                RollbackSetupTransaction();
+                Log("COPY FAILED and rollback attempted: " + Path.GetFileName(target) + " - " + ex.Message);
+                return false;
             }
         }
 
-        private static void CopyDirectory(string source, string target, bool serviceRunning)
+        private static bool CopyDirectory(string source, string target, bool serviceRunning)
         {
             Directory.CreateDirectory(target);
             foreach (string file in Directory.GetFiles(source))
@@ -744,10 +821,14 @@ namespace W4G_Setup
                     Log("SKIPPED (service running): " + Path.GetFileName(file) + " in " + Path.GetFileName(target) + "\\");
                     continue;
                 }
-                CopyFileSafe(file, targetFile);
+                if (!CopyFileSafe(file, targetFile)) return false;
             }
             foreach (string dir in Directory.GetDirectories(source))
-                CopyDirectory(dir, Path.Combine(target, Path.GetFileName(dir)), serviceRunning);
+            {
+                if (!CopyDirectory(dir, Path.Combine(target, Path.GetFileName(dir)), serviceRunning))
+                    return false;
+            }
+            return true;
         }
     }
 }

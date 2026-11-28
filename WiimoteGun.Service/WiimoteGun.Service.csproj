@@ -67,6 +67,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="CrashWatchdog.cs" />
+    <Compile Include="PipeClientIdentity.cs" />
     <Compile Include="DriverController.cs" />
     <Compile Include="HmHostSupervisor.cs" />
     <Compile Include="PipeServer.cs" />

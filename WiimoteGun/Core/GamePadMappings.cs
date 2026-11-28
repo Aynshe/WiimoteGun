@@ -125,6 +125,24 @@ namespace WiimoteGun
         /// </summary>
         public GamePadAxis NunchukJoystickAxis { get; set; }
 
+        private bool _legacyInvertYAxis;
+
+        // Legacy shared option. Its setter migrates the previous profile format to
+        // the two independent axis settings below.
+        public bool InvertYAxis
+        {
+            get { return _legacyInvertYAxis; }
+            set
+            {
+                _legacyInvertYAxis = value;
+                InvertIRSensorYAxis = value;
+                InvertNunchukJoystickYAxis = value;
+            }
+        }
+
+        public bool InvertIRSensorYAxis { get; set; }
+        public bool InvertNunchukJoystickYAxis { get; set; }
+
         /// <summary>
         /// EN: IR tracking linearity (S-Curve). Values > 1.0 reduce "advance" effect at edges.
         /// FR: Linéarité du tracking IR (courbe en S). Les valeurs > 1.0 réduisent l'effet d'avance sur les bords.
@@ -470,6 +488,8 @@ namespace WiimoteGun
 
             IRSensorAxis = source.IRSensorAxis;
             NunchukJoystickAxis = source.NunchukJoystickAxis;
+            InvertIRSensorYAxis = source.InvertIRSensorYAxis;
+            InvertNunchukJoystickYAxis = source.InvertNunchukJoystickYAxis;
             IRLinearity = source.IRLinearity;
             IROverscan = source.IROverscan;
             MotionMode = source.MotionMode;

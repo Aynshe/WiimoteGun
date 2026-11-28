@@ -157,6 +157,29 @@ namespace WiimoteLib {
 
 		public IntPtr Handle => Wiimote.Device.DangerousHandle;
 		public FileStream Stream => Wiimote.Device.Stream;
+		public string DeviceTag => GetDeviceTag(Wiimote);
+
+		internal static string GetDeviceTag(Wiimote wiimote) {
+			try {
+				string path = wiimote?.Device?.DevicePath;
+				if (string.IsNullOrEmpty(path))
+					return "unknown-device";
+
+				int marker = path.IndexOf("&mi_", StringComparison.OrdinalIgnoreCase);
+				if (marker >= 0) {
+					int end = marker + 1;
+					while (end < path.Length && path[end] != '#')
+						end++;
+					if (end > marker + 1)
+						return path.Substring(marker + 1, end - marker - 1);
+				}
+
+				return path;
+			}
+			catch {
+				return "unknown-device";
+			}
+		}
 
 		public WriteRequest(Wiimote wiimote, byte[] buff)
 			: this(wiimote, buff, buff.Length)
@@ -182,7 +205,7 @@ namespace WiimoteLib {
 					return false;
 
 				if (!NativeMethods.HidD_SetOutputReport(handle, Buffer, Length)) {
-					Log.Error($"Failed to send: {this} HIdD");
+					Log.Error($"Failed to send: {this} [hid={DeviceTag}] HIdD");
 					return false;
 				}
 				return true;
@@ -202,7 +225,7 @@ namespace WiimoteLib {
 						}
 						catch (IOException ex) when (retries < 5) {
 							retries++;
-							Log.Warning($"Write retry {retries} for {this}: {ex.Message}");
+							Log.Warning($"Write retry {retries} for {this} [hid={DeviceTag}]: {ex.Message}");
 							System.Threading.Thread.Sleep(50);
 						}
 					}
@@ -212,7 +235,7 @@ namespace WiimoteLib {
 					return false;
 				}
 				catch (Exception ex) {
-					Log.Error($"Failed to send: {this} FileWrite: {ex}");
+					Log.Error($"Failed to send: {this} [hid={DeviceTag}] FileWrite: {ex}");
 					// [V61-FIX-11] EN: NO WiimoteException propagation on write failures.
 					//     The old "propagate to trigger disconnect for DolphinBar" design
 					//     force-disconnected the ACTIVE controller whenever a transient

@@ -159,7 +159,7 @@ namespace WiimoteGun.Controls
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             string error;
-            if (WiimoteGun.Services.AppUpdateLauncher.Launch(WiimoteGun.Core.AppUpdateChecker.DownloadUrl, out error))
+            if (WiimoteGun.Services.AppUpdateLauncher.Launch(WiimoteGun.Core.AppUpdateChecker.DownloadUrl, WiimoteGun.Core.AppUpdateChecker.DownloadSha256, out error))
             {
                 Program.ExitApplicationForUpdate(); // Unregister from the service, then exit
             }

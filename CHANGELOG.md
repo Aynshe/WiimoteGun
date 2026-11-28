@@ -4,11 +4,23 @@ All notable changes to Wiimote4Guns will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [3.1.8.0] - 2026-11-21
+
+- **DolphinBar Wiimote detection**: more reliable detection of Wiimote connections and disconnections to cut down on DolphinBar false positives; should help prevent unexpected resets during use and improve input cleanup.
+- **Service and HmHost security**: pipe commands are tied to the real client PID, user, console session, executable and process start time. The crash watchdog refuses PID reuse and cross-user/session restarts. HmHost only accepts service lifecycle commands and frames from the registered WiimoteGun process.
+- **HID shutdown fixes**: UMDF2 mouse, keyboard and gamepad outputs send their neutral state before disposal; the keyboard heartbeat can no longer reactivate a released key during shutdown.
+- **Safer updates**: release archives are verified against the SHA-256 `digest` automatically provided by GitHub for each asset. For a local archive, W4G_Setup retrieves the digest matching its filename automatically; a genuinely offline or unknown archive requires `<archive>.7z.sha256` containing `sha256:<64 hexadecimal characters>` or only the hash. The native updater rolls back failed copies instead of reporting a partial update as successful, and the setup now rolls back replaced files and removes newly created files after a copy failure instead of leaving a partial installation.
+- **Input transport and display efficiency**: Optimized input transport and display: sending to HmHost is now asynchronous, bounded, and ordered (with heartbeats, HM2 binary/text fallback, and per-player locks), while screen caching and 10-second metrics improve responsiveness and diagnostics. Note: UseBinaryHidTransport is enabled by default for new configurations and legacy configs without the tag, while preserving an explicit false.
+- **GamePad axes**: removed the extra UMDF2 XInput Y inversion and added independent per-profile IR and Nunchuk `Invert Y` checkboxes beside their selectors, disabled by default.
+- **IR and profile notifications**: IR Anti-Deadzone accepts 0% for immediate center tracking without changing existing defaults. Mouse and GamePad profiles can hide their load notification independently, restored with the profile on revert; global notifications and non-activating fullscreen behavior are unchanged.
+- **Game profile lifecycle**: transient startup windows no longer revert an auto-loaded profile while an ES game is active, including tiny MAME startup windows; default restoration on game-end is preserved.
+- **Mode-aware profiles**: GamePad game profiles auto-load only when a controller is actually in GamePad mode. Mouse-only sessions skip the other mode's profile; manual loading and default initialization are unchanged.
+
 ## [3.1.7.3] - 2026-11-16
 
 - **Profile auto-load (per-emulator mappings)**: a game-scoped mapping (game name sent by EmulationStation) is no longer rejected when the emulator exe is reached through a different path (symlink, other root) - the ES game name is the identity, the path is now only a scoring bonus. The stored path is automatically refreshed to the detected one on the first match (saved + logged).
 - **ES system is taken into account**: the ES system (from the `system-selected` event, or derived from the rom path `roms\<system>\<game>` when ES does not send it) is now part of the mapping match - a mapping created for another system is never loaded, and its stored path is never rewritten. Two games with the same name in two systems no longer cross-load.
-- **game-end always restores `default.remap`**: even when the emulator exe keeps running after the game ends (TeknoParrot / pcsx2 shells), the default profile is restored instead of staying stuck on the game's profile; a new game on the SAME emulator exe now loads its own dedicated profile (no more "Already loaded for <exe>" lock).
+- **game-end always restores `default.remap`**: The default profile is restored instead of staying stuck on the game's profile; a new game on the SAME emulator exe now loads its own dedicated profile (no more "Already loaded for <exe>" lock).
 - When a mapping path is corrected for the running game, the profile is applied immediately (no more "load by hand or relaunch the game"), with a dedicated notification "Mapping path corrected for {exe} - profile loaded automatically". A stale "Profile manually loaded - Auto-load locked" state no longer blocks this load.
 - Exe-generic mappings (no ES game name) keep the strict same-path rule: different instances of the same exe never cross-load.
 
