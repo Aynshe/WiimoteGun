@@ -28,6 +28,7 @@ namespace WiimoteGun.Controls
             this.btnTabEmulators = new System.Windows.Forms.Button();
             this.btnTabEsScripts = new System.Windows.Forms.Button();
             this.btnTabOutput = new System.Windows.Forms.Button();
+            this.btnTabDiagnostics = new System.Windows.Forms.Button();
             this.btnBack = new System.Windows.Forms.Button();
             this.tabsOptions = new System.Windows.Forms.TabControl();
             this.tabGeneral = new System.Windows.Forms.TabPage();
@@ -135,6 +136,8 @@ namespace WiimoteGun.Controls
             this.optLockModeOnGameStart = new System.Windows.Forms.CheckBox();
             this.lblLockModeDesc = new System.Windows.Forms.Label();
             this.tabOutput = new System.Windows.Forms.TabPage();
+            this.tabDiagnostics = new System.Windows.Forms.TabPage();
+            this.diagnosticsControl1 = new WiimoteGun.Controls.DiagnosticsControl();
             this.lblOutTitle = new System.Windows.Forms.Label();
             this.chkOutEnabled = new System.Windows.Forms.CheckBox();
             this.lblOutPort = new System.Windows.Forms.Label();
@@ -186,6 +189,7 @@ namespace WiimoteGun.Controls
             this.tabEsScripts.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numEsTileDelay)).BeginInit();
             this.tabOutput.SuspendLayout();
+            this.tabDiagnostics.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numOutPort)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.numOutFireInt)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.numOutFireDur)).BeginInit();
@@ -226,6 +230,7 @@ namespace WiimoteGun.Controls
             this.panelOptionsSidebar.Controls.Add(this.btnTabEmulators);
             this.panelOptionsSidebar.Controls.Add(this.btnTabEsScripts);
             this.panelOptionsSidebar.Controls.Add(this.btnTabOutput);
+            this.panelOptionsSidebar.Controls.Add(this.btnTabDiagnostics);
             this.panelOptionsSidebar.Controls.Add(this.btnBack);
             this.panelOptionsSidebar.Dock = System.Windows.Forms.DockStyle.Left;
             this.panelOptionsSidebar.Location = new System.Drawing.Point(0, 0);
@@ -323,6 +328,21 @@ namespace WiimoteGun.Controls
             this.btnTabOutput.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             this.btnTabOutput.UseVisualStyleBackColor = false;
             // 
+            // btnTabDiagnostics
+            // 
+            this.btnTabDiagnostics.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(40)))), ((int)(((byte)(40)))));
+            this.btnTabDiagnostics.FlatAppearance.BorderSize = 0;
+            this.btnTabDiagnostics.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnTabDiagnostics.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.btnTabDiagnostics.ForeColor = System.Drawing.Color.White;
+            this.btnTabDiagnostics.Location = new System.Drawing.Point(2, 310);
+            this.btnTabDiagnostics.Name = "btnTabDiagnostics";
+            this.btnTabDiagnostics.Size = new System.Drawing.Size(145, 45);
+            this.btnTabDiagnostics.TabIndex = 0;
+            this.btnTabDiagnostics.Text = "ⓘ Diagnostics";
+            this.btnTabDiagnostics.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            this.btnTabDiagnostics.UseVisualStyleBackColor = false;
+            // 
             // btnBack
             // 
             this.btnBack.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(40)))), ((int)(((byte)(40)))));
@@ -345,6 +365,7 @@ namespace WiimoteGun.Controls
             this.tabsOptions.Controls.Add(this.tabEmulators);
             this.tabsOptions.Controls.Add(this.tabEsScripts);
             this.tabsOptions.Controls.Add(this.tabOutput);
+            this.tabsOptions.Controls.Add(this.tabDiagnostics);
             this.tabsOptions.Location = new System.Drawing.Point(155, 10);
             this.tabsOptions.Name = "tabsOptions";
             this.tabsOptions.SelectedIndex = 0;
@@ -1839,6 +1860,26 @@ namespace WiimoteGun.Controls
             this.tabOutput.TabIndex = 5;
             this.tabOutput.Text = "Output";
             // 
+            // tabDiagnostics
+            // 
+            this.tabDiagnostics.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(24)))), ((int)(((byte)(24)))), ((int)(((byte)(24)))));
+            this.tabDiagnostics.Controls.Add(this.diagnosticsControl1);
+            this.tabDiagnostics.Location = new System.Drawing.Point(4, 22);
+            this.tabDiagnostics.Name = "tabDiagnostics";
+            this.tabDiagnostics.Size = new System.Drawing.Size(392, 678);
+            this.tabDiagnostics.TabIndex = 6;
+            this.tabDiagnostics.Text = "Diagnostics";
+            // 
+            // diagnosticsControl1
+            // 
+            this.diagnosticsControl1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(24)))), ((int)(((byte)(24)))), ((int)(((byte)(24)))));
+            this.diagnosticsControl1.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.diagnosticsControl1.ForeColor = System.Drawing.Color.White;
+            this.diagnosticsControl1.Location = new System.Drawing.Point(0, 0);
+            this.diagnosticsControl1.Name = "diagnosticsControl1";
+            this.diagnosticsControl1.Size = new System.Drawing.Size(392, 678);
+            this.diagnosticsControl1.TabIndex = 0;
+            // 
             // lblOutTitle
             // 
             this.lblOutTitle.AutoSize = true;
@@ -2242,6 +2283,8 @@ namespace WiimoteGun.Controls
             ((System.ComponentModel.ISupportInitialize)(this.numEsTileDelay)).EndInit();
             this.tabOutput.ResumeLayout(false);
             this.tabOutput.PerformLayout();
+            this.tabDiagnostics.ResumeLayout(false);
+            this.tabDiagnostics.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.numOutPort)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.numOutFireInt)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.numOutFireDur)).EndInit();
@@ -2301,6 +2344,9 @@ namespace WiimoteGun.Controls
         private System.Windows.Forms.Label lblLockModeDesc;
         private System.Windows.Forms.Button btnTabEsScripts;
         private System.Windows.Forms.Button btnTabOutput;
+        private System.Windows.Forms.Button btnTabDiagnostics;
+        private System.Windows.Forms.TabPage tabDiagnostics;
+        private WiimoteGun.Controls.DiagnosticsControl diagnosticsControl1;
         private System.Windows.Forms.Button btnApply;
         private System.Windows.Forms.Button btnReset;
         private System.Windows.Forms.Label lblMouseMode;

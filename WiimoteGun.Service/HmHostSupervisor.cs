@@ -27,6 +27,30 @@ namespace WiimoteGun.Service
         private static bool _desiredActive; // EN: what the input mode wants / FR: ce que le mode veut
         private static Thread _monitorThread;
         private static bool _monitorStarted;
+        private static int _clientPid;
+        private static long _clientStartTimeUtcTicks;
+
+        internal static void RegisterClient(PipeClientIdentity identity)
+        {
+            lock (_gate)
+            {
+                if (identity == null) return;
+                _clientPid = identity.Pid;
+                _clientStartTimeUtcTicks = identity.ExeStartTimeUtc.Ticks;
+                if (IsHostAlive())
+                    AskHost("CLIENT_PID:" + identity.Pid + ":" + identity.ExeStartTimeUtc.Ticks, 3000);
+            }
+        }
+
+        internal static void UnregisterClient(int pid)
+        {
+            lock (_gate)
+            {
+                if (_clientPid != pid) return;
+                _clientPid = 0;
+                _clientStartTimeUtcTicks = 0;
+            }
+        }
 
         // ------------------------------------------------------------ public API
 
@@ -424,6 +448,7 @@ namespace WiimoteGun.Service
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = exe;
+                psi.Arguments = "--client-pid " + _clientPid + " --client-start " + _clientStartTimeUtcTicks;
                 psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;

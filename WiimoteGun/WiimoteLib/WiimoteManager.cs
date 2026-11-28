@@ -31,6 +31,10 @@ namespace WiimoteLib {
 		// Management
 		private static List<Wiimote> wiimotes;
 		private static Queue<WriteRequest> writeQueue;
+		private static readonly object dolphinBarWriteLock = new object();
+		private const int DolphinBarWriteWarningMs = 50;
+		private const int ActiveDolphinBarWriteLockWaitMs = 25;
+		internal static readonly TimeSpan ActiveDolphinBarWriteLockWait = TimeSpan.FromMilliseconds(ActiveDolphinBarWriteLockWaitMs);
 		private static DebugLockTracker locker = new DebugLockTracker("wiimotes", false);
 
 		// Tasks
@@ -264,17 +268,68 @@ namespace WiimoteLib {
 		/// <summary>Adds a write request to the write queue.</summary>
 		/// <param name="request">The request to write.</param>
 		/// <returns>The position in the queue.</returns>
+		internal static bool ShouldSerializeDolphinBarWrite(bool isBluetooth, bool blocklistDisabled) {
+			return !isBluetooth && blocklistDisabled;
+		}
+
+		internal static bool ShouldSerializeDolphinBarWrite(Wiimote wiimote) {
+			return wiimote != null &&
+				wiimote.Device != null &&
+				ShouldSerializeDolphinBarWrite(wiimote.Device.IsBluetooth, WiimoteGun.Options.Instance.DisableDolphinBarHidBlocklist);
+		}
+
+		internal static bool IsProvenHidPath(Wiimote wiimote) {
+			return wiimote != null && wiimote.Device != null && IsProvenHidPath(wiimote.DevicePath);
+		}
+
+		internal static bool ShouldWaitForDolphinBarWriteLock(Wiimote wiimote) {
+			return IsProvenHidPath(wiimote);
+		}
+
+		internal static bool ShouldWaitForDolphinBarWriteLock(bool provenHidPath) {
+			return provenHidPath;
+		}
+
+		internal static TimeSpan GetDolphinBarWriteLockWait(Wiimote wiimote) {
+			return GetDolphinBarWriteLockWait(ShouldWaitForDolphinBarWriteLock(wiimote));
+		}
+
+		internal static TimeSpan GetDolphinBarWriteLockWait(bool provenHidPath) {
+			return ShouldWaitForDolphinBarWriteLock(provenHidPath)
+				? ActiveDolphinBarWriteLockWait
+				: Timeout.InfiniteTimeSpan;
+		}
+
 		internal static int QueueWriteRequest(Wiimote wiimote, byte[] buff) {
 			WriteRequest request = new WriteRequest(wiimote, buff);
-			if (!request.Send()) {
-				//Debug.WriteLine($"Failed to send: {request}");
+			if (ShouldSerializeDolphinBarWrite(wiimote)) {
+				var waited = Stopwatch.StartNew();
+				bool lockTaken = false;
+				TimeSpan waitLimit = GetDolphinBarWriteLockWait(wiimote);
+				try {
+					Monitor.TryEnter(dolphinBarWriteLock, waitLimit, ref lockTaken);
+					if (!lockTaken) {
+						Log.Warning($"DolphinBar active HID write bypassed discovery lock after {waited.ElapsedMilliseconds}ms for {request.DeviceTag}.");
+						request.Send();
+					}
+					else {
+						if (waited.ElapsedMilliseconds > DolphinBarWriteWarningMs)
+							Log.Warning($"DolphinBar HID write lock waited {waited.ElapsedMilliseconds}ms for {request.DeviceTag}.");
+						if (!request.Send()) {
+							//Debug.WriteLine($"Failed to send: {request}");
+						}
+					}
+				}
+				finally {
+					if (lockTaken) Monitor.Exit(dolphinBarWriteLock);
+				}
+			}
+			else {
+				if (!request.Send()) {
+					//Debug.WriteLine($"Failed to send: {request}");
+				}
 			}
 			return 0;
-			/*lock (writeQueue) {
-				writeQueue.Enqueue(new WriteRequest(wiimote, buff));
-				writeReady.Set();
-				return writeQueue.Count - 1;
-			}*/
 		}
 
 		/// <summary>The Wiimote types that are allowed to be discovered.</summary>

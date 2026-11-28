@@ -207,22 +207,23 @@ namespace WiimoteLib
             _shutdown = true;
             _writerStopping = true;
             Wake.Set();
-            if (_writerThread != null && _writerThread.IsAlive && !_writerThread.Join(1000))
+
+            Thread writerThread = _writerThread;
+            bool stopped = writerThread == null || !writerThread.IsAlive || writerThread.Join(2000);
+            if (stopped)
             {
-                try { _writerThread.Abort(); } catch { }
-            }
-            try
-            {
-                if (_writer != null)
+                try
                 {
-                    _writer.Flush();
-                    _writer.Dispose();
+                    if (_writer != null)
+                    {
+                        _writer.Flush();
+                        _writer.Dispose();
+                    }
                 }
+                catch { }
+                _writer = null;
+                _writerThread = null;
             }
-            catch { }
-            _writer = null;
-            _writerThread = null;
-            Enabled = false;
         }
     }
 }

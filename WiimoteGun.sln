@@ -49,8 +49,8 @@ Global
 		{492D6054-F2D7-4940-97AD-0077271F190D}.Release|x86.Build.0 = Release|Any CPU
 		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|x64.Build.0 = Debug|Any CPU
+		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|x64.ActiveCfg = Debug|x64
+		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|x64.Build.0 = Debug|x64
 		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|x86.ActiveCfg = Debug|Any CPU
 		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Debug|x86.Build.0 = Debug|Any CPU
 		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -61,8 +61,8 @@ Global
 		{7C4A1F3B-52D8-4B6E-A9C0-8E1D2F3B4C5D}.Release|x86.Build.0 = Release|Any CPU
 		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|x64.Build.0 = Debug|Any CPU
+		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|x64.ActiveCfg = Debug|x64
+		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|x64.Build.0 = Debug|x64
 		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|x86.ActiveCfg = Debug|Any CPU
 		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Debug|x86.Build.0 = Debug|Any CPU
 		{A8B5D3E7-2F1C-4A6E-B9D0-3C7E5F2A8B1D}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -88,7 +88,7 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
-		VisualSVNWorkingCopyRoot = 
 		SolutionGuid = {74ADD987-9BDD-4DDE-BFB1-E777A985B0AA}
+		VisualSVNWorkingCopyRoot = 
 	EndGlobalSection
 EndGlobal

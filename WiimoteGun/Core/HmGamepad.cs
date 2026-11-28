@@ -122,8 +122,8 @@ namespace WiimoteGun
         public void Dispose()
         {
             if (_disposed) return;
-            _disposed = true;
             try { ResetAll(); } catch { }
+            _disposed = true;
             _isConnected = false;
             // EN: Ask HmHost to dispose the device (wiimote left GamePad mode / controller
             //     teardown). The identity key keeps the paths stable for the next life.
@@ -286,22 +286,22 @@ namespace WiimoteGun
             else _xButtons &= ~flag;
         }
 
-        // EN: Wire values are 0..65535 with 32768 = center. Y is inverted exactly like
-        //     ViGEmGamepad (internal convention: negative = up; XInput: positive = up).
-        //     FR: Les valeurs fil font 0..65535 avec 32768 = centre. Y est inversé
-        //     exactement comme ViGEmGamepad (convention interne : négatif = haut ;
-        //     XInput : positif = haut).
+        // EN: Wire values are 0..65535 with 32768 = center. Y is passed through exactly
+        //     like ViGEmGamepad and VMulti; the controller mapping owns any inversion.
+        //     FR: Les valeurs fil vont de 0..65535 avec 32768 = centre. Y est transmis
+        //     directement comme ViGEmGamepad et VMulti ; le mapping contrôleur gère
+        //     toute inversion éventuelle.
         private void SetAxisX(GamePadAxis axis, float x, float y)
         {
             switch (axis)
             {
                 case GamePadAxis.LeftStick:
                     _xLx = FloatToWire(x);
-                    _xLy = FloatToWire(-y); // EN/FR: invert Y (ViGEm parity)
+                    _xLy = FloatToWire(y);
                     break;
                 case GamePadAxis.RightStick:
                     _xRx = FloatToWire(x);
-                    _xRy = FloatToWire(-y);
+                    _xRy = FloatToWire(y);
                     break;
             }
         }

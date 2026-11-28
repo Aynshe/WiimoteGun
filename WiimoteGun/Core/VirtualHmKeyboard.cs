@@ -52,13 +52,16 @@ namespace WiimoteGun
 
         private void StateHeartbeatTick(object state)
         {
-            if (_disposed)
-                return;
             try
             {
-                // EN/FR: Re-assert the CURRENT full state - safe: kbdhid diffs reports,
-                // identical consecutive reports produce no event.
-                SendKeyboardReport(_currentModifiers);
+                lock (_pressedKeys)
+                {
+                    if (_disposed)
+                        return;
+
+                    // Re-assert the CURRENT full state while reset/dispose is excluded.
+                    SendKeyboardReport(_currentModifiers);
+                }
             }
             catch { }
         }
@@ -125,8 +128,13 @@ namespace WiimoteGun
         /// </summary>
         public void SendKeyEvent(Keys key, bool pressed)
         {
-            if (key == Keys.None || _disposed)
+            if (key == Keys.None)
                 return;
+
+            lock (_pressedKeys)
+            {
+                if (_disposed)
+                    return;
 
             // EN/FR: Extraire les modificateurs de la touche (Extract modifiers from key)
             bool hasShift = (key & Keys.Shift) == Keys.Shift;
@@ -179,6 +187,7 @@ namespace WiimoteGun
             if (Options.Instance.KeyboardDebugMode)
             {
                 SimpleLogger.Instance.Info($"[HmKeyboard] P{_playerIndex} key {key} ({(pressed ? "DOWN" : "UP")}), HID: 0x{hidKeyCode:X2}");
+            }
             }
         }
 
@@ -408,12 +417,15 @@ namespace WiimoteGun
         /// </summary>
         public void ResetAll()
         {
-            if (_disposed)
-                return;
+            lock (_pressedKeys)
+            {
+                if (_disposed)
+                    return;
 
-            _pressedKeys.Clear();
-            _currentModifiers = VMultiKeyboardModifier.None;
-            SendKeyboardReport(VMultiKeyboardModifier.None);
+                _pressedKeys.Clear();
+                _currentModifiers = VMultiKeyboardModifier.None;
+                SendKeyboardReport(VMultiKeyboardModifier.None);
+            }
         }
 
         public void Dispose()
@@ -421,14 +433,19 @@ namespace WiimoteGun
             if (_disposed)
                 return;
 
-            _disposed = true;
-
-            try { _stateHeartbeat.Dispose(); } catch { } // [V57e] stop the heartbeat first
+            try { _stateHeartbeat.Dispose(); } catch { }
 
             SimpleLogger.Instance.Info($"[HmKeyboard] Disposing UMDF2 keyboard for player {_playerIndex}.");
 
-            // Release all keys before disposing (EN/FR: Relâcher toutes les touches avant destruction)
-            ResetAll();
+            lock (_pressedKeys)
+            {
+                if (_disposed)
+                    return;
+
+                try { ResetAll(); }
+                catch (Exception ex) { SimpleLogger.Instance.Warning($"[HmKeyboard] Failed to release keys for P{_playerIndex}: {ex.Message}"); }
+                _disposed = true;
+            }
         }
     }
 }

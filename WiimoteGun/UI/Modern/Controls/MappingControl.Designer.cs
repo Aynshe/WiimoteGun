@@ -46,6 +46,7 @@ namespace WiimoteGun.Controls
             this.comboBoxSubfolders = new System.Windows.Forms.ComboBox();
             this.comboBoxProfiles = new System.Windows.Forms.ComboBox();
             this.chkAutoLoad = new System.Windows.Forms.CheckBox();
+            this.chkHideLoadNotification = new System.Windows.Forms.CheckBox();
             this.chkIsEmulator = new System.Windows.Forms.CheckBox();
             this.chkIsFolder = new System.Windows.Forms.CheckBox();
             this.chkIsSystem = new System.Windows.Forms.CheckBox();
@@ -289,13 +290,25 @@ namespace WiimoteGun.Controls
             this.chkAutoLoad.UseVisualStyleBackColor = true;
             this.chkAutoLoad.CheckedChanged += new System.EventHandler(this.ChkAutoLoad_CheckedChanged);
             // 
+            // chkHideLoadNotification
+            // 
+            this.chkHideLoadNotification.AutoSize = true;
+            this.chkHideLoadNotification.ForeColor = System.Drawing.Color.White;
+            this.chkHideLoadNotification.Location = new System.Drawing.Point(420, 97);
+            this.chkHideLoadNotification.Name = "chkHideLoadNotification";
+            this.chkHideLoadNotification.Size = new System.Drawing.Size(125, 17);
+            this.chkHideLoadNotification.TabIndex = 17;
+            this.chkHideLoadNotification.Text = "Hide load notification";
+            this.chkHideLoadNotification.UseVisualStyleBackColor = true;
+            this.chkHideLoadNotification.CheckedChanged += new System.EventHandler(this.ChkHideLoadNotification_CheckedChanged);
+            // 
             // chkIsEmulator
             // 
             this.chkIsEmulator.AutoSize = true;
             this.chkIsEmulator.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(224)))), ((int)(((byte)(224)))), ((int)(((byte)(224)))));
             this.chkIsEmulator.Location = new System.Drawing.Point(200, 157);
             this.chkIsEmulator.Name = "chkIsEmulator";
-            this.chkIsEmulator.Size = new System.Drawing.Size(75, 17);
+            this.chkIsEmulator.Size = new System.Drawing.Size(67, 17);
             this.chkIsEmulator.TabIndex = 17;
             this.chkIsEmulator.Text = "Emulator";
             this.chkIsEmulator.UseVisualStyleBackColor = true;
@@ -307,7 +320,7 @@ namespace WiimoteGun.Controls
             this.chkIsFolder.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(224)))), ((int)(((byte)(224)))), ((int)(((byte)(224)))));
             this.chkIsFolder.Location = new System.Drawing.Point(10, 178);
             this.chkIsFolder.Name = "chkIsFolder";
-            this.chkIsFolder.Size = new System.Drawing.Size(106, 17);
+            this.chkIsFolder.Size = new System.Drawing.Size(94, 17);
             this.chkIsFolder.TabIndex = 18;
             this.chkIsFolder.Text = "This is a folder";
             this.chkIsFolder.UseVisualStyleBackColor = true;
@@ -318,7 +331,7 @@ namespace WiimoteGun.Controls
             this.chkIsSystem.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(224)))), ((int)(((byte)(224)))), ((int)(((byte)(224)))));
             this.chkIsSystem.Location = new System.Drawing.Point(200, 178);
             this.chkIsSystem.Name = "chkIsSystem";
-            this.chkIsSystem.Size = new System.Drawing.Size(95, 17);
+            this.chkIsSystem.Size = new System.Drawing.Size(89, 17);
             this.chkIsSystem.TabIndex = 19;
             this.chkIsSystem.Text = "System name";
             this.chkIsSystem.UseVisualStyleBackColor = true;
@@ -469,6 +482,7 @@ namespace WiimoteGun.Controls
             this.Controls.Add(this.btnGamePadMapping);
             this.Controls.Add(this.tabControlPlayers);
             this.Controls.Add(this.chkAutoLoad);
+            this.Controls.Add(this.chkHideLoadNotification);
             this.Controls.Add(this.chkIsEmulator);
             this.Controls.Add(this.chkIsFolder);
             this.Controls.Add(this.chkIsSystem);
@@ -516,6 +530,7 @@ namespace WiimoteGun.Controls
         private System.Windows.Forms.ComboBox comboBoxSubfolders;
         private System.Windows.Forms.ComboBox comboBoxProfiles;
         private System.Windows.Forms.CheckBox chkAutoLoad;
+        private System.Windows.Forms.CheckBox chkHideLoadNotification;
         private System.Windows.Forms.CheckBox chkIsEmulator;
         private System.Windows.Forms.CheckBox chkIsFolder;
         private System.Windows.Forms.CheckBox chkIsSystem;

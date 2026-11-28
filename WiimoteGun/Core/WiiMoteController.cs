@@ -64,6 +64,11 @@ namespace WiimoteGun
         private volatile bool _isReloadRumbling;
         private int[] _reloadRumblePattern;   // Alternating ON/OFF durations in ms (EN/FR: Durées ON/OFF alternées en ms)
         private int _reloadRumbleStepIdx;
+        private int _reloadRumbleStepCount;
+        private int _reloadRumbleTheoreticalMs;
+        private int _reloadRumbleIntensity;
+        private int _reloadRumbleStyle;
+        private int _reloadHidWriteSlowSteps;
         private bool _lastRawReloadButton;   // Physical reload button edge tracking (EN/FR: Suivi d'arête bouton reload physique)
         private bool _isTriggerPressed = false;
         private bool _isRumbling = false;
@@ -125,6 +130,10 @@ namespace WiimoteGun
 
         // HID Watchdog (EN/FR: Watchdog HID)
         private DateTime _lastReportTime;
+        private DateTime _lastHidReportTime;
+        private int _recentHidStatusTimeoutCount;
+        private readonly object _dolphinStatusLock = new object();
+        private const int HidReportLivenessTimeoutMs = 2000;
         private const int HID_TIMEOUT_MS = 2000; // 2 seconds threshold
 
         // Cooldowns (EN/FR: Délais de récupération)
@@ -373,9 +382,7 @@ namespace WiimoteGun
         // a uniform time grid shifted by an adaptive delay, so the cursor moves smoothly
         // even though the transport delivers in bursts.
         private readonly object _replayLock = new object();
-        private readonly System.Collections.Generic.List<double> _replayTimeMs = new System.Collections.Generic.List<double>();
-        private readonly System.Collections.Generic.List<int> _replayX = new System.Collections.Generic.List<int>();
-        private readonly System.Collections.Generic.List<int> _replayY = new System.Collections.Generic.List<int>();
+        private readonly ReplaySampleBuffer _replayBuffer = new ReplaySampleBuffer();
         private long _replayLastSampleTicks = 0;
         private double _lastBurstBoundaryMs = -1.0;
         private double _burstPeriodEmaMs = 0.0;
@@ -472,7 +479,11 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
 
         private int ActiveVirtualPollingRate
         {
-            get { return IsWiimoteV2TR ? Options.Instance.VirtualPollingRateV2 : Options.Instance.VirtualPollingRate; }
+            get
+            {
+                var snapshot = HidTransportSettings.Current;
+                return IsWiimoteV2TR ? snapshot.VirtualPollingRateV2 : snapshot.VirtualPollingRate;
+            }
         }
 
         private int ActiveIRSmoothingStrength
@@ -531,6 +542,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             // Initialize time-based fields (EN/FR: Initialiser les champs basés sur le temps)
             _lastActivityTime = GetNow();
             _lastReportTime = GetNow();
+            _lastHidReportTime = GetNow();
             _lastIRSeenTime = GetNow();
             _lastGyroStillTime = GetNow();
             _controllerStartTime = GetNow();
@@ -549,7 +561,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             try
             {
                 int rate = ActiveVirtualPollingRate;
-                bool shouldRun = Options.Instance.EnableVirtualPolling && rate > 0 && _mode != WiiMoteMode.Disabled;
+                bool shouldRun = HidTransportSettings.Current.EnableVirtualPolling && rate > 0 && _mode != WiiMoteMode.Disabled;
 
                 if (shouldRun)
                 {
@@ -590,6 +602,19 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             }
         }
 
+        internal static bool ShouldDisconnectDolphinBarOnStatusTimeout(DateTime nowUtc, DateTime lastHidReportUtc, int consecutiveTimeouts)
+        {
+            if (lastHidReportUtc == DateTime.MinValue) return true;
+            if (nowUtc <= lastHidReportUtc) return false;
+            return (nowUtc - lastHidReportUtc).TotalMilliseconds >= HidReportLivenessTimeoutMs || consecutiveTimeouts > 1;
+        }
+
+        internal static int NextDolphinBarStatusTimeoutCount(bool statusTimedOut, ref int consecutiveTimeouts)
+        {
+            consecutiveTimeouts = statusTimedOut ? consecutiveTimeouts + 1 : 0;
+            return consecutiveTimeouts;
+        }
+
         private void CheckSleep()
         {
             try
@@ -601,14 +626,33 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 // GetStatus will timeout if Wiimote is turned off, triggering exception handling
                 if (!Wiimote.Device.IsBluetooth)
                 {
-                    try
+                    lock (_dolphinStatusLock)
                     {
-                        Wiimote.GetStatus(1500); // EN: Increased from 500ms for stability / FR: Augmenté de 500ms pour la stabilité
-                    }
-                    catch (TimeoutException)
-                    {
-                        SimpleLogger.Instance.Warning($"DolphinBar Wiimote P{PlayerIndex} disconnected (GetStatus timeout)");
-                        Wiimote.Disconnect();
+                        try
+                        {
+                            Wiimote.GetStatus(1500); // EN: Increased from 500ms for stability / FR: Augmenté de 500ms pour la stabilité
+                            NextDolphinBarStatusTimeoutCount(false, ref _recentHidStatusTimeoutCount);
+                        }
+                        catch (TimeoutException)
+                        {
+                            _recentHidStatusTimeoutCount = NextDolphinBarStatusTimeoutCount(true, ref _recentHidStatusTimeoutCount);
+                            DateTime nowUtc = GetNow();
+                            bool hasRecentHidReport = _lastHidReportTime != DateTime.MinValue && (nowUtc - _lastHidReportTime).TotalMilliseconds < HidReportLivenessTimeoutMs;
+                            double lastHidReportAgeMs = _lastHidReportTime == DateTime.MinValue ? double.PositiveInfinity : (nowUtc - _lastHidReportTime).TotalMilliseconds;
+
+                            if (ShouldDisconnectDolphinBarOnStatusTimeout(nowUtc, _lastHidReportTime, _recentHidStatusTimeoutCount))
+                            {
+                                if (hasRecentHidReport)
+                                    SimpleLogger.Instance.Warning($"DolphinBar Wiimote P{PlayerIndex} disconnected (GetStatus timeout #{_recentHidStatusTimeoutCount} with residual HID reports)");
+                                else
+                                    SimpleLogger.Instance.Warning($"DolphinBar Wiimote P{PlayerIndex} disconnected (GetStatus timeout; no recent HID report)");
+                                Wiimote.Disconnect();
+                            }
+                            else
+                            {
+                                SimpleLogger.Instance.Warning($"[P{PlayerIndex}] GetStatus timeout #{_recentHidStatusTimeoutCount} ignored: recent HID report {lastHidReportAgeMs:F0}ms ago keeps the connection alive");
+                            }
+                        }
                     }
                     return;
                 }
@@ -1100,6 +1144,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             // [V55y] Dispose the reload rumble sequencer (EN/FR: Disposer le séquenceur vibration rechargement)
             if (_reloadRumbleTimer != null)
             {
+                FinishReloadRumble();
                 _reloadRumbleTimer.Dispose();
                 _reloadRumbleTimer = null;
             }
@@ -1469,6 +1514,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 return;
 
             _lastReportTime = DateTime.UtcNow; // EN/FR: UtcNow is faster than Now (~0.1us vs ~1us)
+            _lastHidReportTime = DateTime.UtcNow;
 
             DateTime diagNow = _lastReportTime;
 
@@ -2035,22 +2081,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                             }
                             lock (_replayLock)
                             {
-                                _replayTimeMs.Add(reportCaptureMs);   // [FIX V71] was replayNowMs (arrival)
-                                _replayX.Add(finalX);
-                                _replayY.Add(finalY);
-                                if (_replayTimeMs.Count > 64)
-                                {
-                                    int excess = _replayTimeMs.Count - 64;
-                                    _replayTimeMs.RemoveRange(0, excess);
-                                    _replayX.RemoveRange(0, excess);
-                                    _replayY.RemoveRange(0, excess);
-                                }
-                                while (_replayTimeMs.Count > 2 && replayNowMs - _replayTimeMs[0] > 250.0)
-                                {
-                                    _replayTimeMs.RemoveAt(0);
-                                    _replayX.RemoveAt(0);
-                                    _replayY.RemoveAt(0);
-                                }
+                                _replayBuffer.Add(reportCaptureMs, finalX, finalY, replayNowMs);
                             }
                         }
                         else
@@ -2343,7 +2374,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                         // thread réel doit déplacer le curseur sinon il gèle (constaté: pointeur immobile jusqu'à un bouton).
                         // [V28] Rate is resolved per Wiimote model (V2 TR column in options).
                         // FR: Le taux est résolu selon le modèle de Wiimote (colonne V2 TR dans les options).
-                        if (Options.Instance.EnableVirtualPolling && ActiveVirtualPollingRate > 0)
+                        if (HidTransportSettings.Current.EnableVirtualPolling && ActiveVirtualPollingRate > 0)
                         {
                             // Real thread only sends clicks, Virtual Polling thread handles cursor movement
                             // We MUST pass isAbsolute=true and _lastX_Raw/_lastY_Raw so VMulti uses the absolute digitizer for clicks
@@ -3338,7 +3369,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
         System.Drawing.Point? irPixelPos = null;
         if (scaledPos.HasValue)
         {
-            var screen = System.Windows.Forms.Screen.AllScreens[ScreenIndex];
+            var screen = ScreenGeometryCache.GetScreens()[ScreenIndex];
             int px = (int)((scaledPos.Value.X / 65535f) * screen.Bounds.Width) + screen.Bounds.Left;
             int py = (int)((scaledPos.Value.Y / 65535f) * screen.Bounds.Height) + screen.Bounds.Top;
             irPixelPos = new System.Drawing.Point(px, py);
@@ -3410,7 +3441,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
         System.Drawing.Point? irPixelPos = null;
         if (scaledPos.HasValue)
         {
-            var screen = System.Windows.Forms.Screen.AllScreens[ScreenIndex];
+            var screen = ScreenGeometryCache.GetScreens()[ScreenIndex];
             int px = (int)((scaledPos.Value.X / 65535f) * screen.Bounds.Width) + screen.Bounds.Left;
             int py = (int)((scaledPos.Value.Y / 65535f) * screen.Bounds.Height) + screen.Bounds.Top;
             irPixelPos = new System.Drawing.Point(px, py);
@@ -3895,7 +3926,13 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             if (_isRumbling) StopRumble();
 
             _reloadRumbleStepIdx = 0;
+            _reloadRumbleStyle = style;
+            _reloadRumbleIntensity = intensity;
+            _reloadRumbleStepCount = _reloadRumblePattern.Length;
+            _reloadRumbleTheoreticalMs = _reloadRumblePattern.Sum();
+            _reloadHidWriteSlowSteps = 0;
             _isReloadRumbling = true;
+            SimpleLogger.Instance.Info($"[P{PlayerIndex}] Reload rumble start: style={style}, intensity={intensity}, steps={_reloadRumbleStepCount}, theoreticalMs={_reloadRumbleTheoreticalMs}");
             _reloadRumbleTimer?.Change(0, Timeout.Infinite); // Start on the next tick
         }
 
@@ -3924,7 +3961,17 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
 
                 try
                 {
-                    if (Wiimote != null && Wiimote.IsConnected) Wiimote.SetRumble(on);
+                    if (Wiimote != null && Wiimote.IsConnected)
+                    {
+                        var rumbleWrite = Stopwatch.StartNew();
+                        Wiimote.SetRumble(on);
+                        rumbleWrite.Stop();
+                        if (rumbleWrite.ElapsedMilliseconds > 100)
+                        {
+                            _reloadHidWriteSlowSteps++;
+                            SimpleLogger.Instance.Warning($"[P{PlayerIndex}] Reload rumble HID write slow: step={(_reloadRumbleStepIdx - 1)}, on={on}, elapsed={rumbleWrite.ElapsedMilliseconds}ms");
+                        }
+                    }
                 }
                 catch { }
 
@@ -3942,6 +3989,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
         /// </summary>
         private void FinishReloadRumble()
         {
+            bool wasPlaying = _isReloadRumbling;
             _isReloadRumbling = false;
             _reloadRumbleStepIdx = 0;
             try
@@ -3949,6 +3997,8 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 if (Wiimote != null && Wiimote.IsConnected) Wiimote.SetRumble(false);
             }
             catch { }
+            if (wasPlaying)
+                SimpleLogger.Instance.Info($"[P{PlayerIndex}] Reload rumble finished: theoreticalMs={_reloadRumbleTheoreticalMs}, slowHidSteps={_reloadHidWriteSlowSteps}");
         }
 
         /// <summary>
@@ -4503,7 +4553,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                             if (nJoyY > 0.3f && HotkeyManager.IsButtonConsumed(PlayerIndex, "NunUp")) finalJoyY = 0f;
                             if (nJoyY < -0.3f && HotkeyManager.IsButtonConsumed(PlayerIndex, "NunDown")) finalJoyY = 0f;
 
-                            _virtualGamepad.SetAxis(mappings.NunchukJoystickAxis, finalJoyX, -finalJoyY);
+                            _virtualGamepad.SetAxis(mappings.NunchukJoystickAxis, finalJoyX, mappings.InvertNunchukJoystickYAxis ? finalJoyY : -finalJoyY);
                         }
                     }
                 }
@@ -4767,7 +4817,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                         normY = Math.Sign(normY) * (threshold + Math.Abs(normY) * (1.0f - threshold));
                     }
 
-                    _virtualGamepad.SetAxis(mappings.IRSensorAxis, normX, normY);
+                    _virtualGamepad.SetAxis(mappings.IRSensorAxis, normX, mappings.InvertIRSensorYAxis ? -normY : normY);
                 }
                 else
                 {
@@ -5208,7 +5258,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 mode != WiiMoteMode.MouseFPS && mode != WiiMoteMode.GamePadFPS)
                 return pos;
 
-            var screen = System.Windows.Forms.Screen.AllScreens[ScreenIndex];
+            var screen = ScreenGeometryCache.GetScreens()[ScreenIndex];
             double screenRatio = (double)screen.Bounds.Width / screen.Bounds.Height;
             
             // For FPS modes, we use aggressive 1:1 stretching to better align with centered crosshairs
@@ -5432,14 +5482,14 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             return _rtClockMs;
         }
 
-        /// <summary>
+                /// <summary>
         /// EN: Virtual Polling (Hypersampling) callback.
         /// FR: Callback de Polling Virtuel (Hypersampling).
         /// Sends predicted positions between hardware reports to increase perceived polling rate.
         /// </summary>
         private void OnVirtualPollingTick()
         {
-            if (!Options.Instance.EnableVirtualPolling) return;
+            if (!HidTransportSettings.Current.EnableVirtualPolling) return;
             if (_mode == WiiMoteMode.Disabled || !_lastMoveCursor_Raw) return;
             if (ActiveVirtualPollingRate <= 0) return;
             // [V83-UMDF2-VERIFY] EN: The polling timer starts at wiimote connect, but
@@ -5474,36 +5524,41 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 double targetMs = nowMs - _replayDelayMs;
                 lock (_replayLock)
                 {
-                    int n = _replayTimeMs.Count;
-                    if (n >= 2 && nowMs - _replayTimeMs[n - 1] < 150.0)
+                    int n = _replayBuffer.Count;
+                    if (n >= 2)
                     {
-                        if (targetMs <= _replayTimeMs[0])
+                        ReplaySampleBuffer.Sample oldest = _replayBuffer.Get(0);
+                        ReplaySampleBuffer.Sample newest = _replayBuffer.Get(n - 1);
+                        if (nowMs - newest.TimeMs < 150.0)
                         {
-                            outX = _replayX[0];
-                            outY = _replayY[0];
-                            havePosition = true;
-                        }
-                        else if (targetMs >= _replayTimeMs[n - 1])
-                        {
-                            // [V75-UMDF2-REUSE-ET-FLUIDITE-V2]
-                            // Hold the newest known sample cleanly without forward extrapolation overshoot.
-                            // Pure C0 continuity: never catapult the cursor forward into empty space during Bluetooth silence.
-                            outX = _replayX[n - 1];
-                            outY = _replayY[n - 1];
-                            havePosition = true;
-                        }
-                        else
-                        {
-                            for (int i = n - 2; i >= 0; i--)
+                            if (targetMs <= oldest.TimeMs)
                             {
-                                if (_replayTimeMs[i] <= targetMs)
+                                outX = oldest.X;
+                                outY = oldest.Y;
+                                havePosition = true;
+                            }
+                            else if (targetMs >= newest.TimeMs)
+                            {
+                                // Hold the newest known sample without forward extrapolation overshoot.
+                                outX = newest.X;
+                                outY = newest.Y;
+                                havePosition = true;
+                            }
+                            else
+                            {
+                                for (int i = n - 2; i >= 0; i--)
                                 {
-                                    double span = _replayTimeMs[i + 1] - _replayTimeMs[i];
-                                    double f = span > 0.0 ? (targetMs - _replayTimeMs[i]) / span : 0.0;
-                                    outX = (int)(_replayX[i] + (_replayX[i + 1] - _replayX[i]) * f);
-                                    outY = (int)(_replayY[i] + (_replayY[i + 1] - _replayY[i]) * f);
-                                    havePosition = true;
-                                    break;
+                                    ReplaySampleBuffer.Sample current = _replayBuffer.Get(i);
+                                    if (current.TimeMs <= targetMs)
+                                    {
+                                        ReplaySampleBuffer.Sample next = _replayBuffer.Get(i + 1);
+                                        double span = next.TimeMs - current.TimeMs;
+                                        double f = span > 0.0 ? (targetMs - current.TimeMs) / span : 0.0;
+                                        outX = (int)(current.X + (next.X - current.X) * f);
+                                        outY = (int)(current.Y + (next.Y - current.Y) * f);
+                                        havePosition = true;
+                                        break;
+                                    }
                                 }
                             }
                         }
