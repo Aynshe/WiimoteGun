@@ -12,10 +12,14 @@
     <AssemblyName>HmHost</AssemblyName>
     <RootNamespace>HmHost</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <Version>3.1.7.2</Version>
+    <Version>3.1.8.0</Version>
     <NoWarn>CA1416;CS9191</NoWarn>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="..\WiimoteGun\Core\HmBinaryProtocol.cs" Link="HmBinaryProtocol.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="HIDMaestro.Core">
       <HintPath>..\WiimoteGun\_sources\_HIDMaestro\poc\lib\HIDMaestro.Core.dll</HintPath>
@@ -84,22 +88,14 @@
     <PropertyGroup>
       <ServiceProjectRoot>$(MSBuildProjectDirectory)\..\WiimoteGun.Service</ServiceProjectRoot>
     </PropertyGroup>
-    <Copy SourceFiles="@(HmHostPayload)"
-          DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\$(Configuration)\HmHost\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(HmHostPayload)"
-          DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\x64\$(Configuration)\HmHost\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(HmHostPayload)" DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\$(Configuration)\HmHost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(HmHostPayload)" DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\x64\$(Configuration)\HmHost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <!-- [V57d] EN: Also stage into update_service so UpdateService.ps1 can deploy the host
          next to the installed service (build-order independent).
          FR: Stager aussi dans update_service pour que UpdateService.ps1 déploie l'hôte à
          côté du service installé (indépendant de l'ordre de build). -->
-    <Copy SourceFiles="@(HmHostPayload)"
-          DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\$(Configuration)\update_service\HmHost\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(HmHostPayload)"
-          DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\x64\$(Configuration)\update_service\HmHost\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(HmHostPayload)" DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\$(Configuration)\update_service\HmHost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(HmHostPayload)" DestinationFiles="@(HmHostPayload->'$(ServiceProjectRoot)\bin\x64\$(Configuration)\update_service\HmHost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Message Importance="high" Text="[V57d] HmHost deployed to WiimoteGun.Service output folders ($(Configuration))." />
   </Target>
 

@@ -48,6 +48,12 @@ namespace WiimoteGunMigrator
         private const string AppExeName = "WiimoteGun.exe";
         private const string LegacyPs1 = "WiimoteUpdate.ps1";
 
+        private static bool _applyingUpdate;
+        private static string _appDir;
+        private static string _backupDir;
+        private static readonly Dictionary<string, string> _backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> _createdFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         private static int Main(string[] args)
         {
             try
@@ -69,16 +75,23 @@ namespace WiimoteGunMigrator
                 catch { }
 
                 // [0] Parse args: "<download_url>" [pid]
-                if (args.Length < 1)
+                if (args.Length < 3)
                 {
-                    Console.WriteLine("ERROR: usage: " + SelfName + " <download_url> [pid]");
-                    Console.WriteLine("       The download URL is provided by WiimoteGun.exe.");
+                    Console.WriteLine("ERROR: usage: " + SelfName + " <https_download_url> <pid> <sha256>");
+                    Console.WriteLine("       The URL and digest are provided by WiimoteGun.exe.");
                     Pause();
                     return 1;
                 }
                 string downloadUrl = args[0];
+                string expectedSha256 = WiimoteGun.Security.ReleaseSecurity.NormalizeSha256(args[2]);
+                if (!WiimoteGun.Security.ReleaseSecurity.IsHttpsUrl(downloadUrl) || expectedSha256 == null)
+                {
+                    Console.WriteLine("ERROR: an absolute HTTPS URL and a valid SHA-256 digest are required.");
+                    Pause();
+                    return 1;
+                }
                 int waitPid = 0;
-                if (args.Length >= 2 && !int.TryParse(args[1], out waitPid)) waitPid = 0;
+                if (!int.TryParse(args[1], out waitPid)) waitPid = 0;
 
                 // Sanity check: this must be a Wiimote4Guns install folder
                 if (!Directory.Exists(Path.Combine(appDir, "WiimoteGun.Service")))
@@ -130,6 +143,14 @@ namespace WiimoteGunMigrator
                         wc.DownloadFile(downloadUrl, archivePath);
                     }
                     Console.WriteLine("  Downloaded: " + Path.GetFileName(downloadUrl));
+                    string integrityError;
+                    if (!WiimoteGun.Security.ReleaseSecurity.VerifyFileSha256(archivePath, expectedSha256, out integrityError))
+                    {
+                        Console.WriteLine("ERROR: " + integrityError);
+                        Pause();
+                        return 1;
+                    }
+                    Console.WriteLine("  SHA-256 verified.");
                 }
                 catch (Exception ex)
                 {
@@ -159,6 +180,11 @@ namespace WiimoteGunMigrator
                 // [4/5] Apply with correct staging
                 Console.WriteLine("[4/5] Applying update...");
                 int applied = 0;
+                _appDir = appDir;
+                _backupDir = Path.Combine(tempDir, "backup");
+                _backups.Clear();
+                _createdFiles.Clear();
+                _applyingUpdate = true;
                 string stagingDir = Path.Combine(appDir, "WiimoteGun.Service", "update_service");
 
                 foreach (string item in Directory.GetFileSystemEntries(contentRoot))
@@ -189,7 +215,7 @@ namespace WiimoteGunMigrator
                                 }
                                 else
                                 {
-                                    File.Copy(svcItem, Path.Combine(stagingDir, svcName), true);
+                                    TransactionalCopy(svcItem, Path.Combine(stagingDir, svcName));
                                     applied++;
                                     Console.WriteLine("  staged: " + svcName);
                                 }
@@ -228,29 +254,28 @@ namespace WiimoteGunMigrator
                             {
                                 string self = Process.GetCurrentProcess().MainModule.FileName;
                                 string renamedSelf = Path.Combine(appDir, SelfName + ".old");
-                                if (File.Exists(renamedSelf)) { try { File.Delete(renamedSelf); } catch { } }
+                                BackupTarget(self);
+                                if (File.Exists(renamedSelf)) File.Delete(renamedSelf);
                                 File.Move(self, renamedSelf);
-                                File.Copy(item, Path.Combine(appDir, SelfName), true);
+                                TransactionalCopy(item, Path.Combine(appDir, SelfName));
                                 applied++;
                                 Console.WriteLine("  updater updated (rename trick): " + name);
                             }
                             catch (Exception ex)
                             {
-                                Console.WriteLine("  WARNING: could not update the updater: " + ex.Message);
-                                Console.WriteLine("  (the current version handles this update;");
-                                Console.WriteLine("   the new version will apply on the next update cycle)");
+                                throw new IOException("Could not update the updater; rolling back.", ex);
                             }
                             continue;
                         }
                         try
                         {
-                            File.Copy(item, Path.Combine(appDir, name), true);
+                            TransactionalCopy(item, Path.Combine(appDir, name));
                             applied++;
                             Console.WriteLine("  updated: " + name);
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            Console.WriteLine("  skipped (locked): " + name);
+                            throw new IOException("Could not copy " + name + "; rolling back.", ex);
                         }
                     }
                 }
@@ -262,14 +287,15 @@ namespace WiimoteGunMigrator
                     string liveScript = Path.Combine(appDir, "WiimoteGun.Service", "UpdateService.ps1");
                     if (File.Exists(stagedScript))
                     {
-                        File.Copy(stagedScript, liveScript, true);
+                        TransactionalCopy(stagedScript, liveScript);
                         Console.WriteLine("  live UpdateService.ps1 refreshed.");
                     }
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine("  WARNING: could not refresh UpdateService.ps1: " + ex.Message);
+                    throw new IOException("Could not refresh UpdateService.ps1; rolling back.", ex);
                 }
+                _applyingUpdate = false;
 
                 // [5/5] Cleanup + restart
                 Console.WriteLine("[5/5] Cleanup and restart...");
@@ -335,6 +361,7 @@ namespace WiimoteGunMigrator
             }
             catch (Exception ex)
             {
+                RollbackUpdate();
                 Console.WriteLine("CRITICAL ERROR: " + ex.Message);
                 Pause();
                 return 1;
@@ -397,28 +424,75 @@ namespace WiimoteGunMigrator
             catch { return false; }
         }
 
-        // EN/FR: Merge a file OR a directory into its target (recursive, overwrites).
+        // EN/FR: Merge a file OR a directory into its target (recursive, transactional).
         private static void MergeEntry(string source, string target, ref int count)
         {
-            try
+            if (Directory.Exists(source))
             {
-                if (Directory.Exists(source))
+                Directory.CreateDirectory(target);
+                foreach (string entry in Directory.GetFileSystemEntries(source))
+                    MergeEntry(entry, Path.Combine(target, Path.GetFileName(entry)), ref count);
+            }
+            else
+            {
+                TransactionalCopy(source, target);
+                count++;
+            }
+        }
+
+        private static void BackupTarget(string target)
+        {
+            string fullTarget = Path.GetFullPath(target);
+            if (_backups.ContainsKey(fullTarget)) return;
+
+            if (!File.Exists(fullTarget))
+            {
+                _createdFiles.Add(fullTarget);
+                return;
+            }
+
+            string appRoot = Path.GetFullPath(_appDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!fullTarget.StartsWith(appRoot, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Refusing to back up a target outside the application directory: " + fullTarget);
+
+            string relative = fullTarget.Substring(appRoot.Length);
+            string backup = Path.Combine(_backupDir, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(backup));
+            File.Copy(fullTarget, backup, true);
+            _backups.Add(fullTarget, backup);
+        }
+
+        private static void TransactionalCopy(string source, string target)
+        {
+            BackupTarget(target);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(source, target, true);
+        }
+
+        private static void RollbackUpdate()
+        {
+            if (!_applyingUpdate) return;
+            _applyingUpdate = false;
+
+            foreach (string created in _createdFiles)
+            {
+                if (_backups.ContainsKey(created)) continue;
+                try { if (File.Exists(created)) File.Delete(created); } catch { }
+            }
+
+            foreach (KeyValuePair<string, string> backup in _backups)
+            {
+                try
                 {
-                    Directory.CreateDirectory(target);
-                    foreach (string entry in Directory.GetFileSystemEntries(source))
-                        MergeEntry(entry, Path.Combine(target, Path.GetFileName(entry)), ref count);
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup.Key));
+                    File.Copy(backup.Value, backup.Key, true);
                 }
-                else
+                catch (Exception ex)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
-                    File.Copy(source, target, true);
-                    count++;
+                    Console.WriteLine("ROLLBACK WARNING: could not restore " + backup.Key + ": " + ex.Message);
                 }
             }
-            catch
-            {
-                // EN/FR: Locked file - keep going
-            }
+            Console.WriteLine("Update application failed; previous files restored where possible.");
         }
 
         private static string FindOnPath(string name)

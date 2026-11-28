@@ -114,14 +114,15 @@ namespace WiimoteGun
                     if (isAbsolute)
                     {
                         // Modern Atomic SendInput (MOVE | ABSOLUTE | BUTTONS)
-                        var screen = System.Windows.Forms.Screen.AllScreens[Options.Instance.MonitorId];
+                        var screen = ScreenGeometryCache.GetScreens()[Options.Instance.MonitorId];
                         int screenPixelX = (int)((x / 65535.0) * screen.Bounds.Width) + screen.Bounds.Left;
                         int screenPixelY = (int)((y / 65535.0) * screen.Bounds.Height) + screen.Bounds.Top;
 
-                        int totalWidth = System.Windows.Forms.SystemInformation.VirtualScreen.Width;
-                        int totalHeight = System.Windows.Forms.SystemInformation.VirtualScreen.Height;
-                        int virtualLeft = System.Windows.Forms.SystemInformation.VirtualScreen.Left;
-                        int virtualTop = System.Windows.Forms.SystemInformation.VirtualScreen.Top;
+                        var virtualBounds = ScreenGeometryCache.GetVirtualScreenBounds();
+                        int totalWidth = virtualBounds.Width;
+                        int totalHeight = virtualBounds.Height;
+                        int virtualLeft = virtualBounds.Left;
+                        int virtualTop = virtualBounds.Top;
 
                         dx = (int)(((screenPixelX - virtualLeft) * 65535.0) / totalWidth);
                         dy = (int)(((screenPixelY - virtualTop) * 65535.0) / totalHeight);

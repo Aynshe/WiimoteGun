@@ -64,14 +64,15 @@ namespace WiimoteGun.UI
             get { return Math.Abs(Factor - 1f) > 0.001f; }
         }
 
-        // EN: Idempotency registry: every Font object that has been scaled (or that was
-        //     produced by a scale) is tracked here, so ApplyFonts can be RE-CALLED on a
-        //     page after it re-populated its runtime rows (LoadData) without ever
-        //     double-scaling a font that was already processed.
-        //     FR: Registre d'idempotence : tout objet Font déjà scalé (ou produit par un
-        //     scale) y est suivi, ce qui permet de RE-APPELER ApplyFonts sur une page
-        //     après qu'elle a repeuplé ses lignes runtime (LoadData) sans jamais doubler
-        //     une police déjà traitée.
+        // EN: Idempotency registry: only Font objects PRODUCED by a scale are tracked
+        //     here, so ApplyFonts can be RE-CALLED without double-scaling them. Original
+        //     fonts must NOT be registered: WinForms shares Control.DefaultFont between
+        //     controls and interface recreations, and those new controls still need scaling.
+        //     FR: Registre d'idempotence : seuls les objets Font PRODUITS par un scale y
+        //     sont suivis, afin de RE-APPELER ApplyFonts sans les scaler deux fois. Les
+        //     polices originales ne doivent PAS être enregistrées : WinForms partage
+        //     Control.DefaultFont entre contrôles et recréations de l'interface, et ces
+        //     nouveaux contrôles doivent encore être scalés.
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Font, object> _scaledFonts =
             new System.Runtime.CompilerServices.ConditionalWeakTable<Font, object>();
 
@@ -81,12 +82,11 @@ namespace WiimoteGun.UI
             return _scaledFonts.TryGetValue(f, out dummy);
         }
 
-        private static void MarkScaled(Font original, Font scaled)
+        private static void MarkScaled(Font scaled)
         {
             try
             {
-                if (original != null) _scaledFonts.Add(original, null);
-                if (scaled != null && !ReferenceEquals(scaled, original)) _scaledFonts.Add(scaled, null);
+                if (scaled != null) _scaledFonts.Add(scaled, null);
             }
             catch { }
         }
@@ -97,7 +97,7 @@ namespace WiimoteGun.UI
             try
             {
                 Font scaled = new Font(f.FontFamily, f.SizeInPoints * factor, f.Style);
-                MarkScaled(f, scaled);
+                MarkScaled(scaled);
                 return scaled;
             }
             catch

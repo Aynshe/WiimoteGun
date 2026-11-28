@@ -5,24 +5,29 @@ using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace WiimoteGun.Service
 {
     public class PipeServer
     {
+        private const string PIPE_NAME = "WiimoteGunService";
+        private const int MaxCommandLength = 4096;
+        private const int StopJoinTimeoutMs = 2000;
+        private const int UnblockConnectTimeoutMs = 1000;
+        private const int CrashCleanupGraceMs = 7000;
+        private const int ControlledExitCleanupDelayMs = 2000;
+
         private Thread _serverThread;
         private Thread _clientWatcherThread;
-        private bool _isRunning;
-        private const string PIPE_NAME = "WiimoteGunService";
-        
-        // EN: Registered client (WiimoteGun) process ID for monitoring
-        // FR: ID de processus client (WiimoteGun) enregistré pour surveillance
-        private int _registeredClientPid = 0;
         private readonly object _clientLock = new object();
+        private readonly ManualResetEventSlim _stopEvent = new ManualResetEventSlim(false);
+        private PipeClientIdentity _registeredIdentity;
+        private int _lifecycleVersion;
 
         public void Start()
         {
-            _isRunning = true;
+            _stopEvent.Reset();
             _serverThread = new Thread(ServerLoop);
             _serverThread.IsBackground = true;
             _serverThread.Start();
@@ -46,45 +51,97 @@ namespace WiimoteGun.Service
             //     FR: Stopper l'hôte UMDF2/HIDMaestro avec le service (pas de périphériques orphelins)
             try { HmHostSupervisor.EnsureStopped("service stop"); } catch { }
 
-            _isRunning = false;
-            // Connect dummy client to unblock WaitConnection if needed, or just Abort if stuck (Service stop needs to be fast)
-            try 
+            _stopEvent.Set();
+
+            // EN: Unblock a pending WaitForConnection with a local dummy client, then
+            //     join the loops. Thread.Abort is intentionally avoided: it cannot leave
+            //     pipe handles, process watchers and the controlled service state safe.
+            //     FR: Débloquer un WaitForConnection avec un client local factice, puis
+            //     joindre les boucles. Thread.Abort est volontairement évité : il ne
+            //     garantit ni les handles de pipe, ni la surveillance, ni l'état du service.
+            UnblockServerConnection();
+
+            if (_serverThread != null && _serverThread.IsAlive)
+                _serverThread.Join(StopJoinTimeoutMs);
+            if (_clientWatcherThread != null && _clientWatcherThread.IsAlive)
+                _clientWatcherThread.Join(StopJoinTimeoutMs);
+        }
+
+        private void UnblockServerConnection()
+        {
+            int unblockTimeoutMs = StopJoinTimeoutMs + UnblockConnectTimeoutMs;
+
+            try
             {
-                // Force abort for immediate stop during service shutdown
-                if (_serverThread != null && _serverThread.IsAlive)
-                    _serverThread.Abort();
-                if (_clientWatcherThread != null && _clientWatcherThread.IsAlive)
-                    _clientWatcherThread.Abort();
-            } 
-            catch {}
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        using (var client = new NamedPipeClientStream(".", PIPE_NAME, PipeDirection.InOut))
+                        {
+                            client.Connect(UnblockConnectTimeoutMs);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }).Wait(unblockTimeoutMs);
+            }
+            catch
+            {
+            }
         }
 
         private void ServerLoop()
         {
-            while (_isRunning)
+            while (!_stopEvent.IsSet)
             {
                 try
                 {
-                    // Create pipe with security allowing Authenticated Users to connect
+                    // Only LocalSystem and interactive users may open the pipe. The registered
+                    // client identity is checked again for every command.
                     PipeSecurity ps = new PipeSecurity();
-                    SecurityIdentifier sid = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
-                    ps.AddAccessRule(new PipeAccessRule(sid, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                    ps.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                    ps.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.InteractiveSid, null),
+                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
 
-                    using (NamedPipeServerStream pipeServer = new NamedPipeServerStream(PIPE_NAME, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.None, 1024, 1024, ps))
+                    using (NamedPipeServerStream pipeServer = new NamedPipeServerStream(PIPE_NAME, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.None, 1024, MaxCommandLength, ps))
                     {
                         pipeServer.WaitForConnection();
+                        if (_stopEvent.IsSet)
+                            break;
 
-                        // [V57d] EN: Read with leaveOpen so a response line can be written
-                        //     back on the same connection (HM_* lifecycle commands).
-                        //     FR: Lecture avec leaveOpen pour pouvoir écrire une réponse sur
-                        //     la même connexion (commandes de cycle de vie HM_*).
-                        string response = null;
+                        string command;
                         using (StreamReader sr = new StreamReader(pipeServer, System.Text.Encoding.UTF8, false, 1024, true))
                         {
-                            string command = sr.ReadLine();
-                            if (!string.IsNullOrEmpty(command))
+                            command = sr.ReadLine();
+                        }
+
+                        string response;
+                        if (string.IsNullOrEmpty(command))
+                        {
+                            response = null;
+                        }
+                        else if (command.Length > MaxCommandLength)
+                        {
+                            DriverController.Log("[Pipe] Rejected oversized command.");
+                            response = "ERR COMMAND_TOO_LONG";
+                        }
+                        else
+                        {
+                            PipeClientIdentity client;
+                            string identityReason;
+                            if (!PipeClientIdentity.TryCapture(pipeServer, out client, out identityReason))
                             {
-                                response = ProcessCommand(command.Trim());
+                                DriverController.Log("[Pipe] Rejected unauthorized or inaccessible client: " + (identityReason ?? "unknown reason"));
+                                response = "ERR FORBIDDEN";
+                            }
+                            else
+                            {
+                                response = ProcessAuthorizedCommand(command.Trim(), client);
                             }
                         }
 
@@ -100,12 +157,10 @@ namespace WiimoteGun.Service
                         }
                     }
                 }
-                catch (ThreadAbortException) { return; }
                 catch (Exception ex)
                 {
-                    // Log error but continue loop (backoff to prevent tight loop spin on error)
                     DriverController.Log("Pipe Error: " + ex.Message);
-                    Thread.Sleep(2000); 
+                    _stopEvent.Wait(2000);
                 }
             }
         }
@@ -116,56 +171,106 @@ namespace WiimoteGun.Service
         /// </summary>
         private void ClientWatcherLoop()
         {
-            while (_isRunning)
+            while (!_stopEvent.IsSet)
             {
                 try
                 {
-                    int pid;
+                    PipeClientIdentity registered;
+                    int observedVersion;
                     lock (_clientLock)
                     {
-                        pid = _registeredClientPid;
+                        registered = _registeredIdentity;
+                        observedVersion = _lifecycleVersion;
                     }
+                    int pid = registered == null ? 0 : registered.Pid;
 
                     if (pid > 0)
                     {
-                        // EN: Check if process is still running / FR: Vérifier si le processus tourne encore
                         try
                         {
-                            Process clientProcess = Process.GetProcessById(pid);
-                            // Process exists, continue monitoring
+                            using (Process clientProcess = Process.GetProcessById(pid))
+                            {
+                                // Process exists, continue monitoring
+                            }
                         }
                         catch (ArgumentException)
                         {
-                            // EN: Process no longer exists - WiimoteGun closed/crashed
-                            // FR: Processus n'existe plus - WiimoteGun fermé/crashé
-                            DriverController.Log($"[ClientWatcher] Client process {pid} exited! Triggering COL03 cleanup...");
-                            
-                            // EN: Clear registered client / FR: Effacer le client enregistré
+                            DriverController.Log($"[ClientWatcher] Client process {pid} exited; waiting {CrashCleanupGraceMs}ms for watchdog re-registration before cleanup.");
+                            if (_stopEvent.Wait(CrashCleanupGraceMs)) return;
+
                             lock (_clientLock)
                             {
-                                _registeredClientPid = 0;
+                                if (_lifecycleVersion != observedVersion || _registeredIdentity != null)
+                                {
+                                    DriverController.Log($"[ClientWatcher] Crash cleanup cancelled: a new client registered for PID {pid}.");
+                                    continue;
+                                }
+                                _registeredIdentity = null;
                             }
-                            
-                            // EN: Trigger cleanup (respects IsDeviceEnabled check already in DriverController)
-                            // FR: Déclencher le nettoyage (respecte déjà la vérification IsDeviceEnabled dans DriverController)
+
+                            DriverController.Log($"[ClientWatcher] No replacement client for PID {pid}; triggering COL03 cleanup.");
                             DriverController.RemoveMouseForAllPlayers();
+                            if (IsCleanupCancelled(observedVersion))
+                            {
+                                DriverController.Log("[ClientWatcher] Remaining crash cleanup cancelled after mouse phase.");
+                                continue;
+                            }
                             DriverController.RemoveGamepadForAllPlayers();
 
-                            // [V57d] EN: Stop the UMDF2/HIDMaestro host too (crash cleanup, no orphan devices)
-                            //     FR: Stopper aussi l'hôte UMDF2/HIDMaestro (nettoyage crash, pas d'orphelins)
-                            HmHostSupervisor.EnsureStopped("client crash");
+                            if (!IsCleanupCancelled(observedVersion))
+                                HmHostSupervisor.EnsureStopped("client crash");
+                            else
+                                DriverController.Log("[ClientWatcher] HmHost stop cancelled: a replacement client registered during cleanup.");
                         }
                     }
 
-                    // EN: Check every 2 seconds / FR: Vérifier toutes les 2 secondes
-                    Thread.Sleep(2000);
+                    _stopEvent.Wait(2000);
                 }
-                catch (ThreadAbortException) { return; }
                 catch (Exception ex)
                 {
                     DriverController.Log("ClientWatcher Error: " + ex.Message);
-                    Thread.Sleep(5000);
+                    _stopEvent.Wait(5000);
                 }
+            }
+        }
+
+        private void ScheduleControlledExitCleanup(int cleanupVersion)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (_stopEvent.Wait(ControlledExitCleanupDelayMs) || IsCleanupCancelled(cleanupVersion))
+                    {
+                        DriverController.Log("[ClientWatcher] Controlled-exit cleanup cancelled: a client registered again.");
+                        return;
+                    }
+
+                    DriverController.Log("[ClientWatcher] Real exit confirmed. Cleaning up all virtual devices...");
+                    DriverController.RemoveMouseForAllPlayers();
+                    if (IsCleanupCancelled(cleanupVersion))
+                    {
+                        DriverController.Log("[ClientWatcher] Remaining exit cleanup cancelled after mouse phase.");
+                        return;
+                    }
+                    DriverController.RemoveGamepadForAllPlayers();
+                    if (!IsCleanupCancelled(cleanupVersion))
+                        HmHostSupervisor.EnsureStopped("client exit");
+                    else
+                        DriverController.Log("[ClientWatcher] HmHost stop cancelled: a client registered during exit cleanup.");
+                }
+                catch (Exception ex)
+                {
+                    DriverController.Log("[ClientWatcher] Controlled-exit cleanup error: " + ex.Message);
+                }
+            });
+        }
+
+        private bool IsCleanupCancelled(int observedVersion)
+        {
+            lock (_clientLock)
+            {
+                return _lifecycleVersion != observedVersion || _registeredIdentity != null;
             }
         }
 
@@ -175,77 +280,92 @@ namespace WiimoteGun.Service
         //     FR: Retourne une réponse en une ligne pour les commandes qui en
         //     ont besoin (HM_*), ou null pour les commandes historiques à sens
         //     unique (rétrocompatible avec l'app existante).
-        private string ProcessCommand(string command)
+        private string ProcessAuthorizedCommand(string command, PipeClientIdentity client)
         {
             try
             {
                 DriverController.Log("Service received command: " + command);
-                
-                // EN: Handle REGISTER_CLIENT:PID command to register client for monitoring
-                // FR: Gérer la commande REGISTER_CLIENT:PID pour enregistrer le client à surveiller
+
+                               // EN: Handle REGISTER_CLIENT:PID command. The declared PID must
+                //     equal the PID actually captured from the named pipe and the client
+                //     process must be the expected WiimoteGun.exe.
+                //     FR: Gérer la commande REGISTER_CLIENT:PID. Le PID déclaré doit égaler
+                //     le PID réellement capturé sur le pipe nommé et le processus client
+                //     doit être le WiimoteGun.exe attendu.
                 if (command.StartsWith("REGISTER_CLIENT:", StringComparison.OrdinalIgnoreCase))
                 {
                     string pidStr = command.Substring("REGISTER_CLIENT:".Length).Trim();
-                    if (int.TryParse(pidStr, out int pid))
+                    int pid;
+                    bool pidParsed = int.TryParse(pidStr, out pid);
+                    if (!pidParsed || pid != client.Pid || !client.IsExpectedClient)
                     {
-                        lock (_clientLock)
-                        {
-                            _registeredClientPid = pid;
-                        }
-                        
-                        // EN: Reset enabled players list when new client connects (fresh session)
-                        // FR: Réinitialiser la liste des joueurs activés quand un nouveau client se connecte (nouvelle session)
-                        DriverController.ResetEnabledPlayers();
-
-                        // [V55v] EN: Arm the crash/hang watchdog for this client
-                        // FR: [V55v] Armer le chien de garde de crash/gel pour ce client
-                        CrashWatchdog.OnClientRegistered(pid);
-
-                        DriverController.Log($"[ClientWatcher] Successfully registered client PID: {pid}");
+                        DriverController.Log($"[Pipe] Rejected unauthorized or malformed client registration (declared='{pidStr}', actual={client.Pid}).");
+                        return "ERR FORBIDDEN";
                     }
-                    else
+
+                    lock (_clientLock)
                     {
-                        DriverController.Log($"[ClientWatcher] ERROR: Failed to parse PID from command: '{command}'");
+                        _registeredIdentity = client;
+                        _lifecycleVersion++;
                     }
-                    return null;
+
+                    // EN: Reset enabled players list when new client connects (fresh session)
+                    // FR: Réinitialiser la liste des joueurs activés quand un nouveau client se connecte (nouvelle session)
+                    DriverController.ResetEnabledPlayers();
+
+                    // [V55v] EN: Arm the crash/hang watchdog for this real client
+                    // FR: [V55v] Armer le chien de garde de crash/gel pour ce client réel
+                    CrashWatchdog.OnClientRegistered(client);
+                    HmHostSupervisor.RegisterClient(client);
+
+                    DriverController.Log($"[ClientWatcher] Successfully registered client PID: {pid}");
+                    return "OK";
                 }
-                
+
+                // EN: Every other command requires an existing registered real client.
+                // FR: Toute autre commande exige un client réel déjà enregistré.
+                PipeClientIdentity registeredIdentity;
+                lock (_clientLock)
+                {
+                    registeredIdentity = _registeredIdentity;
+                }
+
+                if (registeredIdentity == null || !registeredIdentity.Matches(client))
+                {
+                    DriverController.Log("[Pipe] Rejected command from an unregistered or mismatched client.");
+                    return "ERR FORBIDDEN";
+                }
+
                 // EN: Handle UNREGISTER_CLIENT command (clean shutdown)
                 // FR: Gérer la commande UNREGISTER_CLIENT (arrêt propre)
                 if (command.StartsWith("UNREGISTER_CLIENT", StringComparison.OrdinalIgnoreCase))
                 {
                     bool isRestart = command.Contains(":RESTART");
                     int previousPid;
+                    int cleanupVersion;
+
                     lock (_clientLock)
                     {
-                        previousPid = _registeredClientPid;
-                        _registeredClientPid = 0;
+                        previousPid = registeredIdentity.Pid;
+                        _registeredIdentity = null;
+                        cleanupVersion = ++_lifecycleVersion;
                     }
 
                     // [V55v] EN: Deliberate exit — disarm the crash watchdog (never
-                    // restart a clean shutdown or a controlled update restart).
-                    // FR: [V55v] Sortie volontaire — désarmer le chien de garde de crash
-                    // (ne jamais relancer un arrêt propre ou un redémarrage contrôlé).
-                    CrashWatchdog.OnClientUnregistered(isRestart);
+                    //     restart a clean shutdown or a controlled update restart).
+                    //     FR: [V55v] Sortie volontaire — désarmer le chien de garde de crash
+                    //     (ne jamais relancer un arrêt propre ou un redémarrage contrôlé).
+                    CrashWatchdog.OnClientUnregistered(isRestart, registeredIdentity);
+                    HmHostSupervisor.UnregisterClient(previousPid);
 
                     DriverController.Log($"[ClientWatcher] Unregistered client PID: {previousPid} (clean shutdown requested, restart={isRestart})");
-                    
-                    // EN: If it's a real exit (not a restart), trigger immediate cleanup
-                    // FR: S'il s'agit d'une sortie réelle (pas d'un redémarrage), déclencher le nettoyage immédiat
-                    if (!isRestart)
-                    {
-                        DriverController.Log("[ClientWatcher] Real exit detected. Cleaning up all virtual devices...");
-                        DriverController.RemoveMouseForAllPlayers();
-                        DriverController.RemoveGamepadForAllPlayers();
 
-                        // [V57d] EN: Stop the UMDF2/HIDMaestro host too so no virtual devices linger
-                        //     FR: Stopper aussi l'hôte UMDF2/HIDMaestro pour éviter les périphériques orphelins
-                        HmHostSupervisor.EnsureStopped("client exit");
-                    }
-                    
-                    return null;
+                    if (!isRestart)
+                        ScheduleControlledExitCleanup(cleanupVersion);
+
+                    return "OK UNREGISTERED";
                 }
-                
+
                 switch (command.ToUpper())
                 {
                     case "ENABLE_P1": RoutePlayerEnable(1); break;

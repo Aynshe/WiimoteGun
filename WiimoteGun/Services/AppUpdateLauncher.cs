@@ -25,11 +25,23 @@ namespace WiimoteGun.Services
         ///     FR: Démarre update_W4G.exe et retourne true s'il a démarré. Après un
         ///     lancement réussi, l'app doit se désenregistrer du service puis sortir.
         /// </summary>
-        public static bool Launch(string downloadUrl, out string error)
+        public static bool Launch(string downloadUrl, string expectedSha256, out string error)
         {
             error = null;
             try
             {
+                if (!Security.ReleaseSecurity.IsHttpsUrl(downloadUrl))
+                {
+                    error = "The update URL must be an absolute HTTPS URL.";
+                    return false;
+                }
+                string normalizedHash = Security.ReleaseSecurity.NormalizeSha256(expectedSha256);
+                if (normalizedHash == null)
+                {
+                    error = "A valid SHA-256 digest is required before launching the update.";
+                    return false;
+                }
+
                 string appDir = AppDomain.CurrentDomain.BaseDirectory;
 
                 string updaterPath = Path.Combine(appDir, "update_W4G.exe");
@@ -41,7 +53,7 @@ namespace WiimoteGun.Services
 
                 // EN/FR: Simple arguments — no PowerShell quoting issues: "<url>" <pid>
                 //     The updater derives the app dir from its own location.
-                string args = "\"" + downloadUrl + "\" " + Process.GetCurrentProcess().Id;
+                string args = "\"" + downloadUrl + "\" " + Process.GetCurrentProcess().Id + " " + normalizedHash;
 
                 ProcessStartInfo psi = new ProcessStartInfo
                 {

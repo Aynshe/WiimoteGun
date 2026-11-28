@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Threading;
 
 namespace WiimoteGun.Service
@@ -37,6 +38,7 @@ namespace WiimoteGun.Service
     {
         // EN/FR: Must match Core/AppHeartbeat.cs in the WiimoteGun app
         private const string HeartbeatFileName = "WiimoteGun.heartbeat";
+        private const string ExitMarkerFileName = "WiimoteGun.exiting";
         private const int CheckIntervalMs = 10000;
         private const int HeartbeatStaleSeconds = 90;   // 12+ missed 5s beats = frozen UI
         private const int PostRegisterGraceSeconds = 30; // let the app settle after registration
@@ -48,6 +50,8 @@ namespace WiimoteGun.Service
         private static int _clientPid;
         private static string _exePath;
         private static string _heartbeatPath;
+        private static DateTime _clientExeStartTimeUtc = DateTime.MinValue;
+        private static PipeClientIdentity _clientIdentity;
         private static DateTime _armedUtc;
         private static DateTime _lastRestartUtc = DateTime.MinValue;
         private static int _restartCount;
@@ -102,68 +106,85 @@ namespace WiimoteGun.Service
         }
 
         /// <summary>
-        /// EN: Called by PipeServer on REGISTER_CLIENT:PID. Resolves the client exe
-        /// path (used both for the heartbeat file location and for the restart).
-        /// FR: Appelé par PipeServer sur REGISTER_CLIENT:PID. Résout le chemin de l'exe
-        /// client (utilisé pour l'emplacement du heartbeat et pour le redémarrage).
+        /// EN: Called by PipeServer on REGISTER_CLIENT with the real pipe client identity.
+        ///     The captured PID, user SID, session, executable path and start time are
+        ///     stored together so a later reused PID cannot be restarted or killed.
+        ///     FR: Appelé par PipeServer sur REGISTER_CLIENT avec l’identité réelle du
+        ///     client du pipe. Le PID capturé, le SID utilisateur, la session, le chemin
+        ///     et l’heure de démarrage sont conservés ensemble pour éviter qu’un PID
+        ///     réutilisé ne soit tué ou relancé ultérieurement.
         /// </summary>
-        public static void OnClientRegistered(int pid)
-        {
-            lock (_lock)
-            {
-                _clientPid = pid;
-                _armedUtc = DateTime.UtcNow;
-
-                // EN/FR: Reset the crash-loop counter when a client stayed up long enough
-                if ((DateTime.UtcNow - _lastRestartUtc).TotalSeconds > RestartCounterResetSeconds)
-                    _restartCount = 0;
-
-                _exePath = null;
-                _heartbeatPath = null;
-                try
-                {
-                    Process p = Process.GetProcessById(pid);
-                    _exePath = p.MainModule.FileName;
-                    _heartbeatPath = Path.Combine(Path.GetDirectoryName(_exePath), HeartbeatFileName);
-
-                    // [V55w] EN/FR: Configure WER LocalDumps INSIDE the app directory (once
-                    // per service run, idempotent) — the app never writes outside its folder
-                    if (!_dumpsConfigured)
-                    {
-                        EnsureLocalDumpsEnabled(Path.GetDirectoryName(_exePath));
-                        _dumpsConfigured = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    DriverController.Log($"[CrashWatchdog] Could not resolve client PID {pid} exe path: {ex.Message} — watchdog limited until next registration.");
-                }
-
-                DriverController.Log($"[CrashWatchdog] Armed for client PID {pid} (exe: {_exePath ?? "?"}, heartbeat: {_heartbeatPath ?? "?"}).");
-            }
-        }
-
-        /// <summary>
-        /// EN: Called by PipeServer on UNREGISTER_CLIENT(:RESTART). Deliberate exit
-        /// (user quit or controlled restart/update): the watchdog must NOT restart.
-        /// FR: Appelé par PipeServer sur UNREGISTER_CLIENT(:RESTART). Sortie
-        /// volontaire (fermeture utilisateur ou redémarrage/mise à jour contrôlée) :
-        /// le watchdog ne doit PAS relancer.
-        /// </summary>
-        public static void OnClientUnregistered(bool isRestart)
+        internal static void OnClientRegistered(PipeClientIdentity identity)
         {
             lock (_lock)
             {
                 _clientPid = 0;
                 _exePath = null;
                 _heartbeatPath = null;
+                _clientExeStartTimeUtc = DateTime.MinValue;
+                _clientIdentity = null;
+
+                if (identity == null || !identity.IsExpectedClient)
+                {
+                    DriverController.Log("[CrashWatchdog] Refused to arm for a client that is not the expected WiimoteGun.exe process.");
+                    return;
+                }
+
+                if (!PipeClientIdentity.IsSameProcess(identity.Pid, identity.ExeStartTimeUtc, identity.ExePath))
+                {
+                    DriverController.Log("[CrashWatchdog] Refused to arm: client process start time changed between capture and registration.");
+                    return;
+                }
+
+                if (!ClearExitMarker(identity.ExePath))
+                {
+                    DriverController.Log("[CrashWatchdog] Refused to arm while a stale deliberate-exit marker could not be removed.");
+                    return;
+                }
+
+                _clientIdentity = identity;
+                _clientPid = identity.Pid;
+                _clientExeStartTimeUtc = identity.ExeStartTimeUtc;
+                _exePath = identity.ExePath;
+                _heartbeatPath = Path.Combine(Path.GetDirectoryName(identity.ExePath), HeartbeatFileName);
+                _armedUtc = DateTime.UtcNow;
+
+                if ((DateTime.UtcNow - _lastRestartUtc).TotalSeconds > RestartCounterResetSeconds)
+                    _restartCount = 0;
+
+                if (!_dumpsConfigured)
+                {
+                    EnsureLocalDumpsEnabled(Path.GetDirectoryName(identity.ExePath));
+                    _dumpsConfigured = true;
+                }
+
+                DriverController.Log($"[CrashWatchdog] Armed for client PID {identity.Pid} (exe: {identity.ExePath}, session: {identity.SessionId}, heartbeat: {_heartbeatPath}).");
+            }
+        }
+
+        internal static void OnClientUnregistered(bool isRestart, PipeClientIdentity identity)
+        {
+            lock (_lock)
+            {
+                bool authorized = _clientIdentity != null && identity != null && identity.Matches(_clientIdentity);
+                if (!authorized)
+                {
+                    DriverController.Log("[CrashWatchdog] Refused unregister request from a caller that is not the registered client.");
+                    return;
+                }
+
+                _clientPid = 0;
+                _exePath = null;
+                _heartbeatPath = null;
+                _clientExeStartTimeUtc = DateTime.MinValue;
+                _clientIdentity = null;
                 DriverController.Log($"[CrashWatchdog] Disarmed (client unregistered, controlled exit, restart={isRestart}).");
             }
         }
 
         // ============================== Monitor ==============================
 
-        private static void CheckCallback(object state)
+private static void CheckCallback(object state)
         {
             try
             {
@@ -171,36 +192,74 @@ namespace WiimoteGun.Service
                 string exe;
                 string hbPath;
                 DateTime armed;
+                DateTime exeStartTimeUtc;
+                PipeClientIdentity identity;
                 lock (_lock)
                 {
                     pid = _clientPid;
                     exe = _exePath;
                     hbPath = _heartbeatPath;
                     armed = _armedUtc;
+                    exeStartTimeUtc = _clientExeStartTimeUtc;
+                    identity = _clientIdentity;
                 }
-                if (pid <= 0 || string.IsNullOrEmpty(exe)) return; // Not armed / deliberate exit
+                if (pid <= 0 || string.IsNullOrEmpty(exe) || identity == null) return; // Not armed / deliberate exit
                 if ((DateTime.UtcNow - armed).TotalSeconds < PostRegisterGraceSeconds) return;
 
+                if (IsDeliberateExitMarkerPresent(exe))
+                {
+                    lock (_lock)
+                    {
+                        _clientPid = 0;
+                        _exePath = null;
+                        _heartbeatPath = null;
+                        _clientExeStartTimeUtc = DateTime.MinValue;
+                        _clientIdentity = null;
+                    }
+                    DriverController.Log($"[CrashWatchdog] Disarmed by deliberate-exit marker for PID {pid}; automatic restart suppressed.");
+                    return;
+                }
+
                 bool alive;
+                bool sameProcess = false;
                 try
                 {
                     Process proc = Process.GetProcessById(pid);
                     alive = !proc.HasExited;
+                    sameProcess = alive && PipeClientIdentity.IsSameProcess(pid, exeStartTimeUtc, exe);
                 }
                 catch
                 {
                     alive = false;
+                    sameProcess = false;
                 }
 
                 if (!alive)
                 {
+                    // EN/FR: The PID is gone. The stored execution path stays the one
+                    //     captured and validated at registration; a reused PID cannot
+                    //     turn this into the restart of an arbitrary executable.
                     DriverController.Log($"[CrashWatchdog] Client PID {pid} exited WITHOUT unregistering (CRASH) — restarting WiimoteGun as user.");
-                    RestartClient(pid, exe, killFirst: false);
+                    RestartClient(pid, exe, killFirst: false, identity: identity);
+                    return;
+                }
+
+                if (alive && !sameProcess)
+                {
+                    DriverController.Log($"[CrashWatchdog] Refusing to kill PID {pid}: the live process is not the registered client (PID reused or identity changed). Disarming.");
+                    lock (_lock)
+                    {
+                        _clientPid = 0;
+                        _exePath = null;
+                        _heartbeatPath = null;
+                        _clientExeStartTimeUtc = DateTime.MinValue;
+                        _clientIdentity = null;
+                    }
                     return;
                 }
 
                 // EN/FR: Hang detection — the heartbeat file is written by the app UI
-                // thread every 5s; 90s stale = the UI is frozen ("not responding").
+                //     thread every 5s; 90s stale = the UI is frozen ("not responding").
                 if (!string.IsNullOrEmpty(hbPath) && File.Exists(hbPath))
                 {
                     double staleSec;
@@ -216,7 +275,7 @@ namespace WiimoteGun.Service
                     if (staleSec > HeartbeatStaleSeconds)
                     {
                         DriverController.Log($"[CrashWatchdog] Client PID {pid} appears HUNG: heartbeat stale for {staleSec:F0}s (UI frozen) — killing and restarting WiimoteGun as user.");
-                        RestartClient(pid, exe, killFirst: true);
+                        RestartClient(pid, exe, killFirst: true, identity: identity);
                     }
                 }
             }
@@ -226,7 +285,32 @@ namespace WiimoteGun.Service
             }
         }
 
-        private static void RestartClient(int pid, string exePath, bool killFirst)
+        internal static bool IsDeliberateExitMarkerPresent(string exePath)
+        {
+            try
+            {
+                string marker = Path.Combine(Path.GetDirectoryName(exePath), ExitMarkerFileName);
+                return File.Exists(marker);
+            }
+            catch { return false; }
+        }
+
+        internal static bool ClearExitMarker(string exePath)
+        {
+            try
+            {
+                string marker = Path.Combine(Path.GetDirectoryName(exePath), ExitMarkerFileName);
+                if (File.Exists(marker)) File.Delete(marker);
+                return !File.Exists(marker);
+            }
+            catch (Exception ex)
+            {
+                DriverController.Log("[CrashWatchdog] Could not clear the deliberate-exit marker: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static void RestartClient(int pid, string exePath, bool killFirst, PipeClientIdentity identity)
         {
             lock (_lock)
             {
@@ -236,6 +320,8 @@ namespace WiimoteGun.Service
                 _clientPid = 0;
                 _exePath = null;
                 _heartbeatPath = null;
+                _clientExeStartTimeUtc = DateTime.MinValue;
+                _clientIdentity = null;
 
                 if (_restartCount > MaxRestarts)
                 {
@@ -267,15 +353,12 @@ namespace WiimoteGun.Service
             // mutex) release before launching the replacement.
             Thread.Sleep(2000);
 
-            LaunchAsInteractiveUser(exePath);
+            LaunchAsInteractiveUser(exePath, identity);
         }
 
         // ==================== Launch as interactive user (NEVER admin) ====================
 
-        [DllImport("wtsapi32.dll")]
-        private static extern int WTSGetActiveConsoleSessionId();
-
-        [DllImport("wtsapi32.dll", SetLastError = true)]
+                [DllImport("wtsapi32.dll", SetLastError = true)]
         private static extern bool WTSQueryUserToken(int sessionId, out IntPtr token);
 
         [DllImport("userenv.dll", SetLastError = true)]
@@ -344,14 +427,20 @@ namespace WiimoteGun.Service
         /// intégrité moyenne) de l'utilisateur de la session : l'app redémarre exactement
         /// comme si elle avait été double-cliquée.
         /// </summary>
-        private static void LaunchAsInteractiveUser(string exePath)
+        private static void LaunchAsInteractiveUser(string exePath, PipeClientIdentity identity)
         {
             try
             {
-                int sessionId = WTSGetActiveConsoleSessionId();
-                if (sessionId < 0)
+                if (identity == null)
                 {
-                    DriverController.Log("[CrashWatchdog] ERROR: no active console session (user logged off?) — restart aborted.");
+                    DriverController.Log("[CrashWatchdog] ERROR: restart requested without a registered client identity — restart aborted.");
+                    return;
+                }
+
+                int sessionId = unchecked((int)PipeClientIdentity.GetActiveConsoleSessionId());
+                if (sessionId < 0 || sessionId != identity.SessionId)
+                {
+                    DriverController.Log("[CrashWatchdog] ERROR: active console session changed or is unavailable — restart aborted.");
                     return;
                 }
 
@@ -364,6 +453,16 @@ namespace WiimoteGun.Service
 
                 try
                 {
+                    using (WindowsIdentity tokenIdentity = new WindowsIdentity(userToken))
+                    {
+                        if (tokenIdentity.User == null ||
+                            !string.Equals(tokenIdentity.User.Value, identity.UserSid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            DriverController.Log("[CrashWatchdog] ERROR: interactive user differs from the registered client — restart aborted.");
+                            return;
+                        }
+                    }
+
                     // EN/FR: Build the USER environment block (APPDATA/TEMP of the user,
                     // not of the SYSTEM service)
                     IntPtr envBlock = IntPtr.Zero;

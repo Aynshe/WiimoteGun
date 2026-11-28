@@ -217,7 +217,7 @@ namespace WiimoteLib {
 				WriteReport(buff);
 
 				if (!readDone.WaitOne(timeout, false)) {
-					Log.Warning($"Read Timeout: {address:X8}");
+					Log.Warning($"Read Timeout: {address:X8} [hid={WriteRequest.GetDeviceTag(this)}]");
 					throw new TimeoutException("ReadData: Error reading data from Wiimote...is it connected?");
 				}
 

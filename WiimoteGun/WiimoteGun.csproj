@@ -95,6 +95,8 @@
     <Reference Include="System.Management" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="Nefarius.ViGEm.Client">
       <HintPath>lib\Nefarius.ViGEm.Client.dll</HintPath>
@@ -219,7 +221,18 @@
     <Compile Include="Core\TagMemoryStore.cs" />
     <Compile Include="Core\AppHeartbeat.cs" />
     <Compile Include="Core\AppUpdateChecker.cs" />
+    <Compile Include="Core\ReleaseSecurity.cs" />
+    <Compile Include="Core\FileUpdateTransaction.cs" />
+    <Compile Include="Core\HmLatencyTracker.cs" />
+    <Compile Include="Core\HmBinaryProtocol.cs" />
+    <Compile Include="Core\HidTransportSettings.cs" />
+    <Compile Include="Core\ReplaySampleBuffer.cs" />
+    <Compile Include="Core\ScreenGeometryCache.cs" />
     <Compile Include="Services\AppUpdateLauncher.cs" />
+    <Compile Include="Services\HmFrameQueue.cs" />
+    <Compile Include="Services\HmFrameClient.cs" />
+    <Compile Include="Services\DiagnosticsReportGenerator.cs" />
+    <Compile Include="Services\HmFrameDeduplicator.cs" />
     <Compile Include="Core\Options.cs" />
     <Compile Include="UI\Legacy\OptionsForm.cs">
       <SubType>Form</SubType>
@@ -253,6 +266,13 @@
       <DependentUpon>AssignControl.cs</DependentUpon>
     </Compile>
     <Compile Include="UI\Modern\Controls\OptionsControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Modern\Controls\DiagnosticsControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Modern\Controls\DiagnosticsControl.Designer.cs">
+      <DependentUpon>DiagnosticsControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="UI\Modern\Controls\OptionsControl.Designer.cs">

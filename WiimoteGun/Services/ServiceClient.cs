@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Security.Principal;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace WiimoteGun
@@ -11,6 +12,7 @@ namespace WiimoteGun
     public static class ServiceClient
     {
         private const string PIPE_NAME = "WiimoteGunService";
+        private const string ExitMarkerFileName = "WiimoteGun.exiting";
 
         private static readonly object _lock = new object();
         private static Task _lastTask = CreateCompletedTask();
@@ -30,15 +32,24 @@ namespace WiimoteGun
                 {
                     try
                     {
-                        using (NamedPipeClientStream pipeClient = new NamedPipeClientStream(".", PIPE_NAME, PipeDirection.InOut))
+                        using (NamedPipeClientStream pipeClient = new NamedPipeClientStream(".", PIPE_NAME, PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.Impersonation))
                         {
                             // EN: Increased timeout to 10000ms. Service DEVCON commands (ex: CLEANUP_VMULTI) can take ~3-4 seconds
                             // FR: Augmentation du timeout à 10000ms. Les commandes DEVCON du Service (ex: CLEANUP_VMULTI) peuvent prendre ~3-4 secondes
                             pipeClient.Connect(10000); 
-                            using (StreamWriter sw = new StreamWriter(pipeClient))
+                            using (StreamWriter sw = new StreamWriter(pipeClient, System.Text.Encoding.UTF8, 1024, true))
                             {
                                 sw.AutoFlush = true;
                                 sw.WriteLine(command);
+                            }
+                            using (StreamReader sr = new StreamReader(pipeClient, System.Text.Encoding.UTF8, false, 1024, true))
+                            {
+                                Task<string> readTask = sr.ReadLineAsync();
+                                if (!readTask.Wait(30000))
+                                    throw new TimeoutException("The service did not complete the command within 30 seconds.");
+                                string response = readTask.Result;
+                                if (!string.IsNullOrEmpty(response) && response.StartsWith("ERR", StringComparison.OrdinalIgnoreCase))
+                                    SimpleLogger.Instance.Warning(string.Format("Service Command Rejected: {0} -> {1}", command, response));
                             }
                         }
                         SimpleLogger.Instance.Info(string.Format("Service Command Sent: {0}", command));
@@ -91,6 +102,12 @@ namespace WiimoteGun
         public static void RegisterClient()
         {
             int pid = Process.GetCurrentProcess().Id;
+            try
+            {
+                string marker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ExitMarkerFileName);
+                if (File.Exists(marker)) File.Delete(marker);
+            }
+            catch (Exception ex) { SimpleLogger.Instance.Warning("[ServiceClient] Could not clear the exit marker: " + ex.Message); }
             SendCommand(string.Format("REGISTER_CLIENT:{0}", pid));
         }
 
@@ -99,12 +116,32 @@ namespace WiimoteGun
         /// FR: Désenregistrer le processus actuel du service (appelé lors d'un arrêt propre).
         /// </summary>
         /// <param name="isRestarting">EN: True if the app is restarting / FR: Vrai si l'app redémarre</param>
-        public static void UnregisterClient(bool isRestarting = false) 
-        { 
-            if (isRestarting)
-                SendCommand("UNREGISTER_CLIENT:RESTART");
+        public static void MarkClientExitIntent()
+        {
+            try
+            {
+                string marker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ExitMarkerFileName);
+                File.WriteAllText(marker, Process.GetCurrentProcess().Id.ToString());
+            }
+            catch (Exception ex) { SimpleLogger.Instance.Warning("[ServiceClient] Could not write the exit marker: " + ex.Message); }
+        }
+
+        public static bool WaitForPendingCommands(int timeoutMs)
+        {
+            Task pending;
+            lock (_lock) { pending = _lastTask; }
+            return pending == null || pending.Wait(timeoutMs);
+        }
+
+        public static void UnregisterClient(bool isRestarting = false)
+        {
+            MarkClientExitIntent();
+            string command = isRestarting ? "UNREGISTER_CLIENT:RESTART" : "UNREGISTER_CLIENT";
+            string response = SendCommandWithResponse(command, 5000);
+            if (response == null || !response.StartsWith("OK UNREGISTERED", StringComparison.OrdinalIgnoreCase))
+                SimpleLogger.Instance.Warning("[ServiceClient] Unregister acknowledgement not received; the deliberate-exit marker remains active.");
             else
-                SendCommand("UNREGISTER_CLIENT"); 
+                SimpleLogger.Instance.Info("[ServiceClient] Unregister acknowledged by the service.");
         }
 
         // ========== GamePad Mode Col06 Commands (EN/FR: Commandes GamePad Mode Col06) ==========
@@ -170,7 +207,7 @@ namespace WiimoteGun
         {
             try
             {
-                using (NamedPipeClientStream pipeClient = new NamedPipeClientStream(".", PIPE_NAME, PipeDirection.InOut))
+                using (NamedPipeClientStream pipeClient = new NamedPipeClientStream(".", PIPE_NAME, PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.Impersonation))
                 {
                     pipeClient.Connect(timeoutMs);
                     using (StreamWriter sw = new StreamWriter(pipeClient, System.Text.Encoding.UTF8, 1024, true) { AutoFlush = true })
@@ -179,7 +216,10 @@ namespace WiimoteGun
                     }
                     using (StreamReader sr = new StreamReader(pipeClient, System.Text.Encoding.UTF8, false, 1024, true))
                     {
-                        string response = sr.ReadLine();
+                        Task<string> readTask = sr.ReadLineAsync();
+                        if (!readTask.Wait(timeoutMs))
+                            throw new TimeoutException("The service response timed out.");
+                        string response = readTask.Result;
                         SimpleLogger.Instance.Info(string.Format("Service Response '{0}' -> {1}", command, response ?? "(none)"));
                         return response;
                     }
@@ -383,126 +423,4 @@ namespace WiimoteGun
         }
     }
 
-    /// <summary>
-    /// EN: [V57d] Persistent high-frequency frame pipe to HmHost (UMDF2 virtual input).
-    ///     One connection is kept open and reused for all players' mouse/keyboard
-    ///     frames; auto-reconnects silently and drops frames while the host is down.
-    /// FR: [V57d] Pipe persistant haute fréquence vers HmHost (entrée virtuelle UMDF2).
-    ///     Une connexion unique réutilisée pour les frames souris/clavier de tous les
-    ///     joueurs ; reconnexion silencieuse et frames abandonnées tant que l'hôte est absent.
-    /// </summary>
-    internal static class HmFrameClient
-    {
-        private const string HostPipeName = "WiimoteGunHmHost";
-
-        private static readonly object _gate = new object();
-        private static NamedPipeClientStream _pipe;
-        private static StreamWriter _writer;
-        private static DateTime _lastWarnUtc = DateTime.MinValue;
-
-        /// <summary>EN: Absolute mouse frame (x/y 0..32767, btn bits: 1=Left 2=Right 4=Middle) / FR: Frame souris absolue</summary>
-        public static void SendMouse(int playerIndex, int x, int y, int buttons, int wheel)
-        {
-            Send(string.Format(CultureInfo.InvariantCulture, "MOUSE:{0}:{1}:{2}:{3}:{4}", playerIndex, x, y, buttons, wheel));
-        }
-
-        /// <summary>EN: Relative mouse frame (dX/dY in sbyte range) / FR: Frame souris relative</summary>
-        public static void SendMouseRelative(int playerIndex, int dx, int dy, int buttons, int wheel)
-        {
-            Send(string.Format(CultureInfo.InvariantCulture, "MOUSER:{0}:{1}:{2}:{3}:{4}", playerIndex, dx, dy, buttons, wheel));
-        }
-
-        /// <summary>EN: Keyboard frame (HID modifier bits + up to 6 HID codes) / FR: Frame clavier</summary>
-        public static void SendKeys(int playerIndex, int modifiers, byte[] keyCodes)
-        {
-            string keys = (keyCodes == null) ? "" : string.Join(",", keyCodes);
-            Send(string.Format(CultureInfo.InvariantCulture, "KEYS:{0}:{1}:{2}", playerIndex, modifiers, keys));
-        }
-
-        /// <summary>
-        /// [V57g] EN: DInput gamepad frame - the vmulti Joystick report 0x06 payload:
-        ///     throttle 0..255, x/y signed -127..127, hat 0..8 (8 = neutral, the app
-        ///     mirrors the DPad to button bits 12..15), rx/ry 0..255 (center 128),
-        ///     buttons 0..65535.
-        ///     FR: Frame gamepad DInput - la charge du rapport Joystick vmulti 0x06 :
-        ///     throttle 0..255, x/y signés -127..127, hat 0..8 (8 = neutre, l'app
-        ///     reflète le DPad sur les bits boutons 12..15), rx/ry 0..255 (centre 128),
-        ///     boutons 0..65535.
-        /// </summary>
-        public static void SendGamepadRaw(int playerIndex, int throttle, int x, int y, int hat, int rx, int ry, int buttons)
-        {
-            Send(string.Format(CultureInfo.InvariantCulture, "GP:{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}",
-                playerIndex, throttle, x, y, hat, rx, ry, buttons));
-        }
-
-        /// <summary>
-        /// [V57g] EN: XInput gamepad frame (Xbox 360 wired profile): sticks and triggers
-        ///     0..65535 (center 32768 for sticks, 0 = released for triggers), hat = HMHat
-        ///     octant 0..8, buttons = HMButton bitmask.
-        ///     FR: Frame gamepad XInput (profil Xbox 360 filaire) : sticks et gâchettes
-        ///     0..65535 (centre 32768 pour les sticks, 0 = relâché pour les gâchettes),
-        ///     hat = octant HMHat 0..8, boutons = masque HMButton.
-        /// </summary>
-        public static void SendGamepadXInput(int playerIndex, int lx, int ly, int rx, int ry, int lt, int rt, int hat, int buttons)
-        {
-            Send(string.Format(CultureInfo.InvariantCulture, "GPX:{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}:{8}",
-                playerIndex, lx, ly, rx, ry, lt, rt, hat, buttons));
-        }
-
-        private static void Send(string message)
-        {
-            try
-            {
-                lock (_gate)
-                {
-                    if (!EnsureConnected())
-                        return; // EN/FR: drop the frame while HmHost is not reachable
-                    _writer.WriteLine(message);
-                }
-            }
-            catch (Exception ex)
-            {
-                Close();
-                WarnThrottled("send failed: " + ex.Message);
-            }
-        }
-
-        private static bool EnsureConnected()
-        {
-            if (_writer != null)
-                return true;
-            try
-            {
-                _pipe = new NamedPipeClientStream(".", HostPipeName, PipeDirection.Out);
-                _pipe.Connect(200);
-                _writer = new StreamWriter(_pipe) { AutoFlush = true };
-                SimpleLogger.Instance.Info("[HmFrameClient] Connected to HmHost pipe.");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Close();
-                WarnThrottled("connect failed: " + ex.GetType().Name);
-                return false;
-            }
-        }
-
-        private static void Close()
-        {
-            try { if (_writer != null) _writer.Dispose(); } catch { }
-            try { if (_pipe != null) _pipe.Dispose(); } catch { }
-            _writer = null;
-            _pipe = null;
-        }
-
-        private static void WarnThrottled(string message)
-        {
-            // EN: At most one warning per minute to avoid flooding the log at 60-240 frames/s
-            // FR: Au plus une alerte par minute pour ne pas noyer le log à 60-240 frames/s
-            if ((DateTime.UtcNow - _lastWarnUtc).TotalSeconds < 60)
-                return;
-            _lastWarnUtc = DateTime.UtcNow;
-            SimpleLogger.Instance.Debug("[HmFrameClient] " + message + " (HmHost pipe not reachable?)");
-        }
-    }
 }

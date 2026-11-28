@@ -116,6 +116,14 @@ namespace WiimoteGun.Controls
             _toolTips.SetToolTip(optLEDLayout, ledLayoutTip);
             _toolTips.SetToolTip(lblLEDLayout, ledLayoutTip);
 
+            _toolTips.SetToolTip(optEnableHomographyCache,
+                "STATIC HOMOGRAPHY CACHE:\r\n" +
+                "Currently INOPERATIVE: manual/static calibration is no longer available for Gun4IR Diamond and Four Corners.\r\n" +
+                "It has no effect in Dynamic/Auto, WiimoteBar or TwoWiimoteBar modes.\r\n\r\n" +
+                "FR : CACHE D'HOMOGRAPHIE STATIQUE :\r\n" +
+                "Actuellement INOPÉRANT : la calibration manuelle/statique n'est plus disponible pour Gun4IR Diamond et Four Corners.\r\n" +
+                "Aucun effet en modes Dynamique/Auto, WiimoteBar ou TwoWiimoteBar.");
+
             // [V59-FIX-32] Explanatory tooltip for Distance Compensation
             _toolTips.SetToolTip(optEnableDistanceCompensation,
                 "DISTANCE COMPENSATION (Single Sensor Bar only):\r\n" +
@@ -411,13 +419,13 @@ namespace WiimoteGun.Controls
         {
             if (tabOutput == null || chkOutEnabled == null) return;
 
-            // [V62-Output] EN: ProfileOverlay calls UiScaler.ApplyForm BEFORE it creates this
+            // [V62-Output] EN: ProfileOverlay calls WiimoteGun.UI.UiScaler.ApplyForm BEFORE it creates this
             // OptionsControl (ProfileOverlay.cs:77 vs :112), so this page's Designer controls are
             // never scaled by the form-wide walk. tabOutput was added by hand and its explicit
             // Fonts stay unscaled. Re-apply the fonts here - idempotent (the scaler's registry
             // skips anything already scaled), so a control already covered by ApplyForm is not
             // scaled twice, and an uncovered one gets scaled exactly once.
-            // FR: ProfileOverlay appelle UiScaler.ApplyForm AVANT de créer cet OptionsControl
+            // FR: ProfileOverlay appelle WiimoteGun.UI.UiScaler.ApplyForm AVANT de créer cet OptionsControl
             // (ProfileOverlay.cs:77 vs :112) : les contrôles Designer de cette page ne sont donc
             // jamais scalés par le parcours du formulaire. tabOutput ajouté à la main garde des
             // polices explicites non scalées. On réapplique les polices ici - idempotent (le
@@ -778,6 +786,7 @@ namespace WiimoteGun.Controls
             // Tab Switching
             // Tab Switching
             btnTabOutput.Click += (s, e) => SwitchTab(btnTabOutput, 5); // [V62-Output]
+            btnTabDiagnostics.Click += (s, e) => SwitchTab(btnTabDiagnostics, 6);
             btnTabGeneral.Click += (s, e) => SwitchTab(btnTabGeneral, 0);
             btnTabDetection.Click += (s, e) => SwitchTab(btnTabDetection, 1);
             btnTabGestures.Click += (s, e) => SwitchTab(btnTabGestures, 2);
@@ -867,6 +876,8 @@ namespace WiimoteGun.Controls
                 else if (btn == btnTabGestures) index = 2;
                 else if (btn == btnTabEmulators) index = 3;
                 else if (btn == btnTabEsScripts) index = 4;
+                else if (btn == btnTabOutput) index = 5;
+                else if (btn == btnTabDiagnostics) index = 6;
 
 
                 if (tabsOptions.SelectedIndex == index)
@@ -889,6 +900,8 @@ namespace WiimoteGun.Controls
             btnTabGestures.BackColor = dark;
             btnTabEmulators.BackColor = dark;
             if (btnTabEsScripts != null) btnTabEsScripts.BackColor = dark; // [V42]
+            if (btnTabOutput != null) btnTabOutput.BackColor = dark;
+            if (btnTabDiagnostics != null) btnTabDiagnostics.BackColor = dark;
 
             
             // Set active

@@ -29,6 +29,11 @@ namespace WiimoteLib {
 		private static readonly HashSet<string> _provenHidPaths = new HashSet<string>();
 		private static readonly object _failedHidLock = new object();
 
+		internal static bool IsProvenHidPath(string path) {
+			if (string.IsNullOrEmpty(path)) return false;
+			lock (_failedHidLock) return _provenHidPaths.Contains(path);
+		}
+
 		/// <summary>
 		/// [V61-FIX-11] EN: Progressive block durations: 5s, 30s, 60s repeating — NEVER
 		///     session-long. A session-long tier blocked the REAL port too: each time the
@@ -50,11 +55,22 @@ namespace WiimoteLib {
 		///     synchro) vide toute la blocklist pour une reconnexion rapide
 		///     (ResetHidBlocklist).
 		/// </summary>
-		private static int GetFailedHidBlockSeconds(int failureCount)
+		internal static int GetFailedHidBlockSeconds(int failureCount)
 		{
 			if (failureCount >= 3) return 60; // 60s repeating tier (never session-long)
 			if (failureCount == 2) return 30;  // 30 seconds
 			return 5;                          // first failure: 5 seconds
+		}
+
+		internal static bool ShouldSkipFailedHidPath(bool isBlocked, DateTime blockedUntil, bool proven, int connectedWiimotes, bool blocklistDisabled)
+		{
+			// Disable option wins over all blocklist rules (EN/FR: l'option désactivant la blocklist prime).
+			if (blocklistDisabled) return false;
+
+			bool huntPhase = connectedWiimotes == 0;
+			if (!isBlocked || huntPhase || proven) return false;
+
+			return blockedUntil == DateTime.MaxValue || DateTime.Now < blockedUntil;
 		}
 
 		/// <summary>
@@ -99,6 +115,8 @@ namespace WiimoteLib {
 					discoverToken = new CancellationTokenSource();
 					CancellationToken token = discoverToken.Token;
 					discoverTask = Task.Run(() => DiscoverTask(token), token);
+					if (WiimoteGun.Options.Instance.DisableDolphinBarHidBlocklist)
+						Log.Info("DolphinBar HID failure blocklist disabled by settings (DisableDolphinBarHidBlocklist=true)");
 				}
 			}
 		}
@@ -254,8 +272,6 @@ namespace WiimoteLib {
 				token.Sleep(delay);
 			}
 
-			GC.Collect();
-
 			return result;
 		}
 
@@ -280,8 +296,12 @@ namespace WiimoteLib {
 						//     connectée, l'utilisateur peut revenir avec une autre).
 						bool huntPhase = WiimoteCount == 0;
 						bool proven = _provenHidPaths.Contains(hid.DevicePath);
-						if (!huntPhase && !proven &&
-							(block.BlockedUntil == DateTime.MaxValue || DateTime.Now < block.BlockedUntil)) {
+						if (ShouldSkipFailedHidPath(
+								true,
+								block.BlockedUntil,
+								proven,
+								WiimoteCount,
+								WiimoteGun.Options.Instance.DisableDolphinBarHidBlocklist)) {
 							// Still blocked, skip this device
 							continue;
 						}
@@ -332,16 +352,20 @@ namespace WiimoteLib {
 										Log.Debug($"HID device failed (proven port, not blocked): {hid.DevicePath}");
 									}
 									else {
-										// EN: Connection failed - add to the PROGRESSIVE blocklist (5s -> 30s -> 60s)
-										// FR: Connexion échouée - ajouter à la liste de blocage PROGRESSIVE (5s -> 30s -> 60s)
-										int failureCount = 1;
-										HidPathBlock existing;
-										if (_failedHidPaths.TryGetValue(hid.DevicePath, out existing))
-											failureCount = existing.FailureCount + 1;
-										int seconds = GetFailedHidBlockSeconds(failureCount);
-										DateTime blockedUntil = seconds < 0 ? DateTime.MaxValue : DateTime.Now.AddSeconds(seconds);
-										_failedHidPaths[hid.DevicePath] = new HidPathBlock { FailureCount = failureCount, BlockedUntil = blockedUntil };
-										Log.Debug($"HID device blocked for {(seconds < 0 ? "the rest of the session" : seconds.ToString() + "s")} (failure #{failureCount}): {hid.DevicePath}");
+// EN: Connection failed - add to the PROGRESSIVE blocklist (5s -> 30s -> 60s)
+								// FR: Connexion échouée - ajouter à la liste de blocage PROGRESSIVE (5s -> 30s -> 60s)
+								int failureCount = 1;
+								HidPathBlock existing;
+								if (_failedHidPaths.TryGetValue(hid.DevicePath, out existing))
+									failureCount = existing.FailureCount + 1;
+								int seconds = GetFailedHidBlockSeconds(failureCount);
+								DateTime blockedUntil = seconds < 0 ? DateTime.MaxValue : DateTime.Now.AddSeconds(seconds);
+								_failedHidPaths[hid.DevicePath] = new HidPathBlock { FailureCount = failureCount, BlockedUntil = blockedUntil };
+								bool blocklistDisabled = WiimoteGun.Options.Instance.DisableDolphinBarHidBlocklist;
+								if (blocklistDisabled)
+									Log.Debug($"HID device failure #{failureCount} recorded without block (DisableDolphinBarHidBlocklist=true): {hid.DevicePath}");
+								else
+									Log.Debug($"HID device blocked for {(seconds < 0 ? "the rest of the session" : seconds.ToString() + "s")} (failure #{failureCount}): {hid.DevicePath}");
 									}
 								}
 								RaiseConnectionFailed(wiimoteDevice, ex);

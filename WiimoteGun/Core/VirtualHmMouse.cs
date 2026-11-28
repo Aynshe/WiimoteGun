@@ -162,12 +162,12 @@ namespace WiimoteGun
             if (_disposed)
                 return;
 
-            _disposed = true;
-
             SimpleLogger.Instance.Info($"[HmMouse] Disposing UMDF2 mouse for player {_playerIndex}.");
 
-            // Release all buttons before disposing (EN/FR: Relâcher tous les boutons avant destruction)
-            ResetAll();
+            // Release all buttons before marking the instance disposed; ResetAll is a no-op afterwards.
+            try { ResetAll(); }
+            catch (Exception ex) { SimpleLogger.Instance.Warning($"[HmMouse] Failed to release buttons for P{_playerIndex}: {ex.Message}"); }
+            _disposed = true;
         }
     }
 }

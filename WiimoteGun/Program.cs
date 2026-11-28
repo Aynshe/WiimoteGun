@@ -49,6 +49,16 @@ namespace WiimoteGun
             new System.Collections.Concurrent.ConcurrentDictionary<int, System.DateTime>();
         static WiimoteControllerManager _wiiMoteManager;
         public static WiimoteControllerManager WiiMoteManager { get { return _wiiMoteManager; } }
+
+        private static readonly Version DolphinBarBlocklistMigrationMaxVersion = new Version(3, 1, 8, 0);
+
+        internal static bool ShouldApplyDolphinBarBlocklistMigration(string seenVersion)
+        {
+            Version parsed;
+            return !string.IsNullOrEmpty(seenVersion) &&
+                Version.TryParse(seenVersion, out parsed) &&
+                parsed < DolphinBarBlocklistMigrationMaxVersion;
+        }
         static ApplicationContext _appContext;
         static Mutex _singleInstanceMutex;
 
@@ -66,6 +76,8 @@ namespace WiimoteGun
         static MessageWindow _messageWindow; // IPC window for -refresh command (EN/FR: Fenêtre IPC pour commande -refresh)
         static string _activeRemapProfile = null; // Active remap profile path (EN/FR: Chemin du profil remap actif)
         static string _activeGamePadProfile = null; // Active GamePad profile path (EN/FR: Chemin du profil GamePad actif)
+        static bool _activeRemapHideLoadNotification;
+        static bool _activeGamePadHideLoadNotification;
         static bool _menuMode = false; // Menu mode flag for windowed overlay (EN/FR: Drapeau mode menu pour overlay fenêtré)
         
         static string _lastDetectedGame = null;
@@ -83,6 +95,7 @@ namespace WiimoteGun
         static bool _manualGamePadProfileOverride = false;
         static bool _defaultProfileLoadAttempted = false;
         static System.Threading.Timer _gameDetectionTimer;
+        static int _gameDetectionRunning;
         static ProfileOverlay _profileOverlay;
         static WindowsFormsSynchronizationContext _synchronizationContext;
         static int _lastActiveScreenIndex = -1; // Last screen aimed by a Wiimote (EN/FR: Dernier écran visé par une Wiimote)
@@ -390,6 +403,7 @@ namespace WiimoteGun
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            ScreenGeometryCache.Initialize();
 
             // [V61-FIX-8] EN: Start the UI-thread heartbeat HERE — right after
             //     EnableVisualStyles/SetCompatibleTextRenderingDefault and BEFORE the
@@ -831,6 +845,21 @@ namespace WiimoteGun
                     catch (Exception exMigrate)
                     {
                         SimpleLogger.Instance.Warning("[V80] Fluidity upgrade failed: " + exMigrate.Message);
+                    }
+                }
+
+                if (ShouldApplyDolphinBarBlocklistMigration(seenVersion))
+                {
+                    try
+                    {
+                        SimpleLogger.Instance.Info("[V83] DolphinBar connection protection migration from " + seenVersion +
+                            " -> 3.1.8.0: setting enabled once. It can be disabled manually afterwards.");
+                        Options.Instance.DisableDolphinBarHidBlocklist = true;
+                        Options.Instance.Save();
+                    }
+                    catch (Exception exDolphinBarMigration)
+                    {
+                        SimpleLogger.Instance.Warning("[V83] DolphinBar connection protection migration failed: " + exDolphinBarMigration.Message);
                     }
                 }
 
@@ -1297,10 +1326,22 @@ namespace WiimoteGun
 
         private static void OnApplicationExit(object sender, EventArgs e)
         {
-            // EN: Unregister client to prevent Service from accidentally cleaning up devices on slow exit/restart
-            // FR: Désinscrire le client pour éviter que le Service ne nettoie accidentellement les pilotes lors d'une fermeture lente ou d'un redémarrage
+            ServiceClient.MarkClientExitIntent();
             try
             {
+                if (_wiiMoteManager != null)
+                {
+                    _wiiMoteManager.Dispose();
+                    _wiiMoteManager = null;
+                }
+                }
+            catch (Exception ex)
+            {
+                SimpleLogger.Instance.Error($"Error disposing controllers: {ex.Message}");
+            }
+            try
+            {
+                ServiceClient.WaitForPendingCommands(5000);
                 ServiceClient.UnregisterClient(IsRestarting);
             }
             catch (Exception ex)
@@ -1323,13 +1364,6 @@ namespace WiimoteGun
                 _trayIcon = null;
             }
 
-            StopOutputRumbleServer();
-
-            if (_wiiMoteManager != null)
-            {
-                _wiiMoteManager.Dispose();
-                _wiiMoteManager = null;
-            }
         }
 
         // [V62-OutputRumble] EN/FR: OutputHooker UDP receiver (rumble) start/stop + Phase-1 logger.
@@ -1446,6 +1480,11 @@ namespace WiimoteGun
             get { return _synchronizationContext; }
         }
 
+
+        internal static bool ShouldShowProfileLoadNotification(bool hideLoadNotification)
+        {
+            return Options.Instance.ShowNotifications && !hideLoadNotification;
+        }
 
         public static void Notify(string text)
         {
@@ -1715,6 +1754,7 @@ namespace WiimoteGun
         /// </summary>
         public static bool ApplyRemapProfile()
         {
+            _activeRemapHideLoadNotification = false;
             SimpleLogger.Instance.Info("ApplyRemapProfile() called");
             SimpleLogger.Instance.Info($"_activeRemapProfile = '{_activeRemapProfile ?? "null"}'");
             
@@ -1778,6 +1818,7 @@ namespace WiimoteGun
             if (profile != null)
             {
                 SimpleLogger.Instance.Info($"Applying remap profile: {profile.ProfileName}");
+                _activeRemapHideLoadNotification = profile.HideLoadNotification;
                 ApplyProfileToOptions(profile);
                 
                 // EN: [V32] Only revert the GamePad profile to default.remap when NO GamePad
@@ -1791,26 +1832,24 @@ namespace WiimoteGun
                     RevertToDefaultGamePadProfile();
                 }
                 
-                // Notify user that profile was loaded (EN/FR: Notifier l'utilisateur du chargement)
-                // Delay notification to avoid overlap with Wiimote connection notifications
-                // (EN/FR: Retarder notification pour éviter chevauchement avec connexion Wiimote)
-                string profileName = profile.ProfileName;
-                string source = !string.IsNullOrEmpty(_activeRemapProfile) ? 
-                    Path.GetFileNameWithoutExtension(_activeRemapProfile) : "default.remap";
-                
-                System.Threading.Timer notifyTimer = null;
-                notifyTimer = new System.Threading.Timer(_ =>
+                if (!_activeRemapHideLoadNotification)
                 {
-                    try
+                    // Notify only when the active profile allows the load notification.
+                    string profileName = profile.ProfileName;
+                    System.Threading.Timer notifyTimer = null;
+                    notifyTimer = new System.Threading.Timer(_ =>
                     {
-                        Notify($"Remap profile loaded: {profileName}");
-                    }
-                    catch { }
-                    finally
-                    {
-                        notifyTimer?.Dispose();
-                    }
-                }, null, 2000, System.Threading.Timeout.Infinite); // 2 second delay
+                        try
+                        {
+                            Notify($"Remap profile loaded: {profileName}");
+                        }
+                        catch { }
+                        finally
+                        {
+                            notifyTimer?.Dispose();
+                        }
+                    }, null, 2000, System.Threading.Timeout.Infinite);
+                }
                 
                 return true;
             }
@@ -1845,6 +1884,7 @@ namespace WiimoteGun
         public static void ApplyGamePadProfileToOptions(GamePadProfile profile, bool preserveXInputApi = false)
         {
             if (profile == null) return;
+            _activeGamePadHideLoadNotification = profile.HideLoadNotification;
 
             // [V44] Keep the current GamePad API per player before applying mappings
             // (EN/FR: Conserver l'API GamePad courante par player avant d'appliquer les mappings)
@@ -2039,6 +2079,8 @@ namespace WiimoteGun
 
         private static void CheckForGameProcesses(object state)
         {
+            if (System.Threading.Interlocked.CompareExchange(ref _gameDetectionRunning, 1, 0) != 0)
+                return;
             try
             {
                 // Skip if no Wiimotes connected (EN/FR: Ignorer si aucune Wiimote connectée)
@@ -2081,7 +2123,7 @@ namespace WiimoteGun
                 
                 // Get configured screen index from Options (EN/FR: Obtenir index écran depuis Options)
                 int screenIndex = Options.Instance.MonitorId;
-                var screens = System.Windows.Forms.Screen.AllScreens;
+                var screens = ScreenGeometryCache.GetScreens();
                 
                 // Validate screen index (EN/FR: Valider index écran)
                 if (screenIndex < 0 || screenIndex >= screens.Length)
@@ -2114,9 +2156,11 @@ namespace WiimoteGun
 
                 try
                 {
-                    var process = System.Diagnostics.Process.GetProcessById((int)processId);
-                    exePath = process.MainModule.FileName;
-                    exeName = System.IO.Path.GetFileName(exePath);
+                    using (var process = System.Diagnostics.Process.GetProcessById((int)processId))
+                    {
+                        exePath = process.MainModule.FileName;
+                        exeName = System.IO.Path.GetFileName(exePath);
+                    }
                 }
                 catch (System.ComponentModel.Win32Exception)
                 {
@@ -2225,9 +2269,15 @@ namespace WiimoteGun
                             return; 
                         }
 
-                        // Only apply size filters if no mapping exists
-                        // (EN/FR: Appliquer filtres taille seulement si aucun mapping n'existe)
-                        if (!hasMapping && !isGameLikeSize && !isLargeWindow && !isClassicGameResolution)
+                        // Startup/loading windows can be tiny or borderless while the ES game is already active.
+                        bool nonGameSizedWindow = !hasMapping && !isGameLikeSize && !isLargeWindow && !isClassicGameResolution;
+                        if (nonGameSizedWindow && EsScriptIntegration.HasCurrentGame)
+                        {
+                            SimpleLogger.Instance.Info($"Ignoring non-fullscreen/transient window during active ES game: {exeName} (Size: {windowWidth}x{windowHeight}, ES game: {EsScriptIntegration.LastGameName}).");
+                        }
+
+                        // Only apply size filters if no mapping exists AND no ES game session is active.
+                        if (ShouldRevertForNonGameWindow(hasMapping, isGameLikeSize, isLargeWindow, isClassicGameResolution, EsScriptIntegration.HasCurrentGame))
                         {
                             // EN: If focus lost to non-game and we had something auto-loaded, REVERT.
                             // FR: Si perte de focus vers un non-jeu et qu'on avait un autoload, REVENIR.
@@ -2279,10 +2329,13 @@ namespace WiimoteGun
                                     _lastAutoLoadedGameEsName = EsScriptIntegration.LastGameName; // [V84d]
                                     // [V84] dedicated message when the mapping path was just corrected
                                     // (EN/FR: message dédié quand le chemin du mapping vient d'être corrigé)
-                                    if (mappingPathJustCorrected)
-                                        Notify($"Mapping path corrected for {exeName} - profile loaded automatically");
-                                    else
-                                        Notify($"Profile auto-loaded for {exeName}");
+                                    if (!_activeRemapHideLoadNotification)
+                                    {
+                                        if (mappingPathJustCorrected)
+                                            Notify($"Mapping path corrected for {exeName} - profile loaded automatically");
+                                        else
+                                            Notify($"Profile auto-loaded for {exeName}");
+                                    }
                                 }, null);
                             }
                             else
@@ -2311,6 +2364,12 @@ namespace WiimoteGun
                             EsScriptIntegration.LastSystem); // [V84c] + ES system disambiguation
                         bool hasGamePadMapping = !string.IsNullOrEmpty(gamePadProfilePath);
 
+                        if (hasGamePadMapping && !HasActiveGamePadMode())
+                        {
+                            SimpleLogger.Instance.Info($"Skipping GamePad profile auto-load for {exeName}: no controller is currently in GamePad mode (active profile: {gamePadProfilePath}).");
+                            hasGamePadMapping = false;
+                        }
+
                         if (hasGamePadMapping)
                         {
                             SimpleLogger.Instance.Info($"Found GamePad mapping: {exeName} -> {gamePadProfilePath}");
@@ -2326,7 +2385,8 @@ namespace WiimoteGun
                                      {
                                          SimpleLogger.Instance.Info($"Auto-loading GamePad profile for {exeName}: {gamePadProfilePath}");
                                          _autoLoadedGamePadExe = exeName;
-                                         Notify($"GamePad Profile auto-loaded for {exeName}: {profileName}");
+                                         if (ShouldShowProfileLoadNotification(_activeGamePadHideLoadNotification))
+                                             Notify($"GamePad Profile auto-loaded for {exeName}: {profileName}");
                                      }
                                      else
                                      {
@@ -2343,8 +2403,27 @@ namespace WiimoteGun
             {
                 SimpleLogger.Instance.Error($"Error in CheckForGameProcesses: {ex.Message}");
             }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _gameDetectionRunning, 0);
+            }
         }
         
+        internal static bool ShouldRevertForNonGameWindow(bool hasMapping, bool isGameLikeSize, bool isLargeWindow, bool isClassicGameResolution, bool hasEsGameSession)
+        {
+            return !hasMapping && !isGameLikeSize && !isLargeWindow && !isClassicGameResolution && !hasEsGameSession;
+        }
+
+        private static bool HasActiveGamePadMode()
+        {
+            return _wiiMoteManager != null && _wiiMoteManager.IsAnyGamePadActive;
+        }
+
+        internal static bool ShouldAutoLoadGamePadProfile(bool hasAnyGamePadActive)
+        {
+            return hasAnyGamePadActive;
+        }
+
         private static void CheckTrackedProcessExit()
         {
             // Check if the tracked process has exited (EN/FR: Vérifier si processus suivi a quitté)
@@ -2352,8 +2431,10 @@ namespace WiimoteGun
             {
                 try
                 {
-                    var process = System.Diagnostics.Process.GetProcessById(_lastDetectedProcessId);
-                    // Process still exists, do nothing
+                    using (var process = System.Diagnostics.Process.GetProcessById(_lastDetectedProcessId))
+                    {
+                        // Process still exists, do nothing
+                    }
                 }
                 catch
                 {
@@ -2465,8 +2546,13 @@ namespace WiimoteGun
                     // but we should ensure saving if needed, or just keep in memory until exit?
                     // Better to save to ensure consistency.
                     Options.Instance.Save();
-                    
-                    if (isManualLoad) _manualGamePadProfileOverride = true;
+
+                    if (isManualLoad)
+                    {
+                        _manualGamePadProfileOverride = true;
+                        if (ShouldShowProfileLoadNotification(profile.HideLoadNotification))
+                            Notify($"GamePad profile loaded: {profile.ProfileName}");
+                    }
                     return true;
                 }
 

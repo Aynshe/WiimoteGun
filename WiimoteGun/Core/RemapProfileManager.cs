@@ -727,6 +727,7 @@ namespace WiimoteGun
     public class GamePadProfile
     {
         public string ProfileName { get; set; }
+        public bool HideLoadNotification { get; set; }
         public GamePadMappings P1Mappings { get; set; }
         public GamePadMappings P2Mappings { get; set; }
         public GamePadMappings P3Mappings { get; set; }
@@ -752,6 +753,7 @@ namespace WiimoteGun
     public class RemapProfile
     {
         public string ProfileName { get; set; }
+        public bool HideLoadNotification { get; set; }
         public PlayerMappings P1Mappings { get; set; }
         public PlayerMappings P2Mappings { get; set; }
         public PlayerMappings P3Mappings { get; set; }

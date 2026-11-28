@@ -145,6 +145,9 @@ namespace WiimoteGun
         private string _devicePath;
         private bool _isConnected;
         private int _refCount = 0;
+        private VMultiControlReport _controlReport = VMultiControlReport.Create();
+        private readonly byte[] _reportBuffer = new byte[VMultiControlReport.Size];
+        private readonly object _reportLock = new object();
         private static readonly object _globalLock = new object();
 
         // Static device cache for all players (EN/FR: Cache statique des périphériques pour tous les joueurs)
@@ -540,12 +543,11 @@ namespace WiimoteGun
                     WheelPosition = wheel
                 };
 
-                // Wrap in control report (EN/FR: Encapsuler dans le rapport de contrôle)
-                VMultiControlReport controlReport = VMultiControlReport.Create();
-                controlReport.EmbedMouseReport(mouseReport);
-
-                // Send via HID (EN/FR: Envoyer via HID)
-                return SendReport(controlReport.ToByteArray());
+                lock (_reportLock)
+                {
+                    _controlReport.EmbedMouseReport(mouseReport);
+                    return SendReport(_controlReport.ToByteArray(_reportBuffer));
+                }
             }
             catch (Exception ex)
             {
@@ -599,12 +601,11 @@ namespace WiimoteGun
                     WheelPosition = (sbyte)wheel
                 };
 
-                // Wrap in control report (EN/FR: Encapsuler dans le rapport de contrôle)
-                VMultiControlReport controlReport = VMultiControlReport.Create();
-                controlReport.EmbedRelativeMouseReport(relativeMouseReport);
-
-                // Send via HID (EN/FR: Envoyer via HID)
-                return SendReport(controlReport.ToByteArray());
+                lock (_reportLock)
+                {
+                    _controlReport.EmbedRelativeMouseReport(relativeMouseReport);
+                    return SendReport(_controlReport.ToByteArray(_reportBuffer));
+                }
             }
             catch (Exception ex)
             {
@@ -636,14 +637,13 @@ namespace WiimoteGun
                 // Create keyboard report (EN/FR: Créer le rapport clavier)
                 VMultiKeyboardReport keyboardReport = VMultiKeyboardReport.Create();
                 keyboardReport.ShiftKeyFlags = (byte)modifiers;
-                keyboardReport.SetKeyCodes(keyCodes ?? new byte[0]);
+                keyboardReport.SetKeyCodes(keyCodes ?? Array.Empty<byte>());
 
-                // Wrap in control report (EN/FR: Encapsuler dans le rapport de contrôle)
-                VMultiControlReport controlReport = VMultiControlReport.Create();
-                controlReport.EmbedKeyboardReport(keyboardReport);
-
-                // Send via HID (EN/FR: Envoyer via HID)
-                return SendReport(controlReport.ToByteArray());
+                lock (_reportLock)
+                {
+                    _controlReport.EmbedKeyboardReport(keyboardReport);
+                    return SendReport(_controlReport.ToByteArray(_reportBuffer));
+                }
             }
             catch (Exception ex)
             {
@@ -687,9 +687,11 @@ namespace WiimoteGun
 
             try
             {
-                VMultiControlReport controlReport = VMultiControlReport.Create();
-                controlReport.EmbedGamepadReport(gamepadReport);
-                return SendReport(controlReport.ToByteArray());
+                lock (_reportLock)
+                {
+                    _controlReport.EmbedGamepadReport(gamepadReport);
+                    return SendReport(_controlReport.ToByteArray(_reportBuffer));
+                }
             }
             catch (Exception ex)
             {
