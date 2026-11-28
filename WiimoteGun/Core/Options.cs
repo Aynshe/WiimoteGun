@@ -1852,7 +1852,7 @@ namespace WiimoteGun
         
 
 
-        [DefaultValue(true)]
+        [XmlElement]
         public bool DisableDolphinBarHidBlocklist { get; set; }
 
         // Auto-lock VMulti devices to Player 1 and 2 (EN/FR: Verrouiller auto périphériques VMulti aux Player 1 et 2)
