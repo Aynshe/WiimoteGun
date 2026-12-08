@@ -16,6 +16,7 @@ namespace WiimoteGun
         public const int WM_ES_GAMESTART = 0x8004;    // [V42] ES game-start value
         public const int WM_ES_SYSTEM = 0x8005;      // [V42] ES system-selected value
         public const int WM_ES_GAMEEND = 0x8006;     // [V47] ES game-end value
+        public const int WM_CLOSE_APP = 0x8007;        // [V85] command-line graceful close
 
         // System message IDs (EN/FR: IDs de messages système)
         public const int WM_DEVICECHANGE = 0x0219;
@@ -27,6 +28,7 @@ namespace WiimoteGun
         public event EventHandler RefreshRequested;
         public event EventHandler<RemapRequestedEventArgs> RemapRequested;
         public event EventHandler MenuRequested;
+        public event EventHandler CloseRequested;
         public event EventHandler<EsValueEventArgs> EsGameStartRequested; // [V42]
         public event EventHandler<EsValueEventArgs> EsSystemSelectedRequested; // [V42]
         public event EventHandler<EsValueEventArgs> EsGameEndRequested; // [V47]
@@ -91,6 +93,13 @@ namespace WiimoteGun
             {
                 SimpleLogger.Instance.Info("WM_MENU received, triggering menu event");
                 MenuRequested?.Invoke(this, EventArgs.Empty);
+                m.Result = (IntPtr)1; // Signal success
+                return;
+            }
+            else if (m.Msg == WM_CLOSE_APP)
+            {
+                SimpleLogger.Instance.Info("WM_CLOSE_APP received, triggering close event");
+                CloseRequested?.Invoke(this, EventArgs.Empty);
                 m.Result = (IntPtr)1; // Signal success
                 return;
             }
@@ -193,6 +202,21 @@ namespace WiimoteGun
                 SimpleLogger.Instance.Error($"Failed to send remap message: {ex.Message}");
                 return false;
             }
+        }
+
+        public static bool SendCloseToRunningInstance()
+        {
+            // Find window by caption only (EN/FR: Trouver fenêtre par caption uniquement)
+            IntPtr hWnd = FindWindow(null, WINDOW_CLASS_NAME);
+            if (hWnd == IntPtr.Zero)
+            {
+                SimpleLogger.Instance.Warning("No running WiimoteGun instance found for close");
+                return false;
+            }
+
+            SimpleLogger.Instance.Info($"Found running instance at handle: {hWnd}, sending close message");
+            IntPtr result = SendMessage(hWnd, WM_CLOSE_APP, IntPtr.Zero, IntPtr.Zero);
+            return result == (IntPtr)1;
         }
 
         public static bool SendMenuToRunningInstance()

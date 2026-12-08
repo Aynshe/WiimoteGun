@@ -59,6 +59,25 @@ namespace WiimoteGun
                 Version.TryParse(seenVersion, out parsed) &&
                 parsed < DolphinBarBlocklistMigrationMaxVersion;
         }
+
+        internal static bool IsCloseCommand(string arg)
+        {
+            if (string.IsNullOrWhiteSpace(arg)) return false;
+            switch (arg.Trim().ToLowerInvariant())
+            {
+                case "close":
+                case "-close":
+                case "/close":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static bool IsCloseCommandRequest(string[] args)
+        {
+            return args != null && args.Length > 0 && IsCloseCommand(args[0]);
+        }
         static ApplicationContext _appContext;
         static Mutex _singleInstanceMutex;
 
@@ -134,6 +153,25 @@ namespace WiimoteGun
             if (args.Length > 0 && (args[0].ToLower() == "-presetup" || args[0].ToLower() == "/presetup"))
             {
                 HandlePreSetup(args);
+                return;
+            }
+
+            // [V85] EN: Handle close argument: forward a graceful close request to the
+            //     running instance and EXIT without starting the full application. The
+            //     target instance runs its normal cleanup path, so the service watchdog
+            //     cannot mistake it for a crash and restart WiimoteGun.
+            // FR: Gérer l'argument close : envoyer une demande de fermeture propre à
+            //     l'instance en cours puis QUITTER sans démarrer l'application complète.
+            //     L'instance cible exécute son nettoyage normal, donc le watchdog du
+            //     service ne la confond pas avec un crash et ne redémarre pas WiimoteGun.
+            if (IsCloseCommandRequest(args))
+            {
+                SimpleLogger.Instance.Info("close argument detected, sending graceful close request to running instance");
+                bool closeSent = MessageWindow.SendCloseToRunningInstance();
+                if (closeSent)
+                    SimpleLogger.Instance.Info("Graceful close request sent successfully");
+                else
+                    SimpleLogger.Instance.Warning("No running WiimoteGun instance found to close");
                 return;
             }
 
@@ -589,6 +627,7 @@ namespace WiimoteGun
             _messageWindow.RefreshRequested += OnRefreshRequested;
             _messageWindow.RemapRequested += OnRemapRequested;
             _messageWindow.MenuRequested += OnMenuRequested;
+            _messageWindow.CloseRequested += OnCloseRequested;
             _messageWindow.EsGameStartRequested += (s, e) =>
             {
                 EsScriptIntegration.HandleGameStart(e.RawArgs); // [V42]
@@ -1321,6 +1360,13 @@ namespace WiimoteGun
          
         private static void OnExitClicked(object sender, EventArgs e)
         {
+            Application.Exit();
+        }
+
+        private static void OnCloseRequested(object sender, EventArgs e)
+        {
+            SimpleLogger.Instance.Info("Graceful close requested by command-line close");
+            IsRestarting = false;
             Application.Exit();
         }
 
