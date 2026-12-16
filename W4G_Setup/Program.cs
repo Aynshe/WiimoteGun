@@ -8,6 +8,9 @@ using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("WiimoteGun.Tests")]
 
 namespace W4G_Setup
 {
@@ -119,6 +122,70 @@ namespace W4G_Setup
                 string.Equals(chosenPath.TrimEnd('\\'), retroBat.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 return Path.Combine(chosenPath, "plugins", "Wiimote4Guns");
             return chosenPath;
+        }
+
+        /// <summary>
+        /// EN: Normalizes a path chosen with the Browse button. It appends
+        ///     "Wiimote4Guns" once unless the final path segment already is that folder.
+        ///     Used only at selection time; RunSetup must not normalize again because the
+        ///     user is allowed to rename the folder in the setup field afterwards.
+        ///     FR: Normalise un chemin choisi via Parcourir. Ajoute "Wiimote4Guns" une
+        ///     seule fois si le dernier segment n'est pas déjà ce dossier. Utilisé au
+        ///     moment de la sélection seulement ; RunSetup ne doit pas renormaliser car
+        ///     l'utilisateur peut renommer le dossier ensuite dans le champ du setup.
+        /// </summary>
+        public static string GetInstallDirForSelection(string selectedPath)
+        {
+            if (string.IsNullOrWhiteSpace(selectedPath))
+                return selectedPath == null ? string.Empty : selectedPath.Trim();
+
+            string normalized;
+            try { normalized = Path.GetFullPath(selectedPath.Trim()); }
+            catch { return selectedPath.Trim(); }
+
+            normalized = normalized.TrimEnd('\\', '/');
+
+            try
+            {
+                if (string.Equals(new DirectoryInfo(normalized).Name,
+                    "Wiimote4Guns", StringComparison.OrdinalIgnoreCase))
+                    return normalized;
+            }
+            catch { }
+
+            return Path.Combine(normalized, "Wiimote4Guns");
+        }
+
+        /// <summary>
+        /// EN: Creates the install directory recursively (plugins/Wiimote4Guns, or a
+        ///     user-renamed folder) and returns a usable bilingual error on failure.
+        ///     It never appends a folder name, so a manual target is preserved exactly.
+        ///     FR: Crée récursivement le dossier d'installation (plugins/Wiimote4Guns ou
+        ///     un dossier renommé par l'utilisateur) et renvoie une erreur bilingue
+        ///     utilisable en cas d'échec. Aucun nom n'est ajouté, donc une cible
+        ///     manuelle est conservée exactement.
+        /// </summary>
+        public static bool EnsureInstallDirectory(string installDir, out string error)
+        {
+            if (string.IsNullOrWhiteSpace(installDir))
+            {
+                error = L("The installation folder is empty.",
+                    "Le dossier d'installation est vide.");
+                return false;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(installDir.Trim());
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = L("Could not create the installation folder: " + installDir + "\n" + ex.Message,
+                    "Impossible de créer le dossier d'installation : " + installDir + "\n" + ex.Message);
+                return false;
+            }
         }
 
         // ========== Embedded 7za.exe ==========

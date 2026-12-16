@@ -5,10 +5,12 @@ Wiimote4Guns Changelog
 ### [EN] Various
 - **Command line close**: `WiimoteGun.exe close` (also `-close` / `/close`) now requests a graceful shutdown of the running instance instead of doing nothing. The instance runs its normal cleanup and unregister path, so the service crash watchdog does **not** restart WiimoteGun. This is the recommended command-line way to stop the app from a script.
 - **README command line documentation**: the command line section now documents `close`, `-restart`, `-menu`, `-presetup`, `-refresh`, `-remap`, `-esgamestart`, `-esgameend`.
+- **Setup installation folder**: `W4G_Setup` no longer rejects a missing `<RetroBat>\plugins\Wiimote4Guns` folder. It creates the target recursively just before extraction. Browsing to a folder adds `Wiimote4Guns` once, while an already-selected `Wiimote4Guns` folder and a renamed folder are preserved.
 
 ### [FR] Divers
 - **Commande close** : `WiimoteGun.exe close` (également `-close` / `/close`) demande désormais une fermeture propre de l’instance en cours au lieu de ne rien faire. L’instance exécute son nettoyage et sa désinscription normaux, donc le watchdog de crash du service **ne redémarre pas** WiimoteGun. C’est la méthode recommandée pour arrêter l’application depuis un script.
 - **Documentation ligne de commande README** : la section ligne de commande documente maintenant `close`, `-restart`, `-menu`, `-presetup`, `-refresh`, `-remap`, `-esgamestart`, `-esgameend`.
+- **Dossier d’installation du setup** : `W4G_Setup` ne rejette plus un dossier `<RetroBat>\plugins\Wiimote4Guns` manquant. Il crée la cible récursivement juste avant l’extraction. La sélection d’un dossier ajoute `Wiimote4Guns` une seule fois, tandis qu’un dossier `Wiimote4Guns` déjà sélectionné ou un dossier renommé est conservé.
 
 ## v3.1.8.0
 

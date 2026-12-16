@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Command line close**: `WiimoteGun.exe close` (also `-close` / `/close`) now requests a graceful shutdown of the running instance instead of doing nothing. The instance runs its normal cleanup and unregister path, so the service crash watchdog does **not** restart WiimoteGun. This is the recommended command-line way to stop the app from a script.
 - **README command line documentation**: the command line section now documents `close`, `-restart`, `-menu`, `-presetup`, `-refresh`, `-remap`, `-esgamestart`, `-esgameend`.
+- **Setup installation folder**: `W4G_Setup` no longer rejects a missing `<RetroBat>\plugins\Wiimote4Guns` folder. It creates the target recursively just before extraction. Browsing to a folder adds `Wiimote4Guns` once, while an already-selected `Wiimote4Guns` folder and a renamed folder are preserved.
 
 ## [3.1.8.0] - 2026-11-21
 
