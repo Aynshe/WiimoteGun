@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Drawing;
@@ -1653,6 +1653,8 @@ namespace WiimoteGun.Controls
                     case SpecialAction.LeftMouse: text = "🖱 Left Click"; break;
                     case SpecialAction.RightMouse: text = "🖱 Right Click"; break;
                     case SpecialAction.MiddleMouse: text = "🖱 Middle Click"; break;
+                    case SpecialAction.MouseWheelUp: text = "🖱 Wheel Up"; break;
+                    case SpecialAction.MouseWheelDown: text = "🖱 Wheel Down"; break;
                     default: text = mapping.Special.ToString(); break;
                 }
             }
@@ -1859,6 +1861,8 @@ namespace WiimoteGun.Controls
             comboActionSelector.Items.Add("Mouse Left Click");
             comboActionSelector.Items.Add("Mouse Right Click");
             comboActionSelector.Items.Add("Mouse Middle Click");
+            comboActionSelector.Items.Add("Mouse Wheel Up");
+            comboActionSelector.Items.Add("Mouse Wheel Down");
             comboActionSelector.Items.Add("Keyboard Key...");
             
             string currentActionText = GetActionDisplayText(_originalMapping);
@@ -1891,6 +1895,8 @@ namespace WiimoteGun.Controls
                     case SpecialAction.LeftMouse: return "Mouse Left Click";
                     case SpecialAction.RightMouse: return "Mouse Right Click";
                     case SpecialAction.MiddleMouse: return "Mouse Middle Click";
+                    case SpecialAction.MouseWheelUp: return "Mouse Wheel Up";
+                    case SpecialAction.MouseWheelDown: return "Mouse Wheel Down";
                     default: return action.Special.ToString();
                 }
             }
@@ -1943,6 +1949,10 @@ namespace WiimoteGun.Controls
                     return new ButtonAction(SpecialAction.RightMouse);
                 case "Mouse Middle Click":
                     return new ButtonAction(SpecialAction.MiddleMouse);
+                case "Mouse Wheel Up":
+                    return new ButtonAction(SpecialAction.MouseWheelUp);
+                case "Mouse Wheel Down":
+                    return new ButtonAction(SpecialAction.MouseWheelDown);
                 case "Keyboard Key...":
                     using (KeySelectorDialog keyDialog = new KeySelectorDialog())
                     {
@@ -2055,7 +2065,14 @@ namespace WiimoteGun.Controls
             {
                 ofd.Filter = "Executables (*.exe)|*.exe";
                 ofd.Title = "Select Game/Application Executable";
-                if (ofd.ShowDialog(this.FindForm()) == DialogResult.OK)
+                // [V61-ZORDER] EN/FR: system OpenFileDialog is NOT TopMost; temporarily drop owner's TopMost.
+                Form ownerForm = this.FindForm();
+                bool restoreOwnerTop = ownerForm != null && ownerForm.TopMost;
+                if (restoreOwnerTop) ownerForm.TopMost = false;
+                DialogResult ofdResult;
+                try { ofdResult = ofd.ShowDialog(ownerForm); }
+                finally { if (restoreOwnerTop) ownerForm.TopMost = true; }
+                if (ofdResult == DialogResult.OK)
                 {
                     SetCurrentGame(Path.GetFileName(ofd.FileName), ofd.FileName);
 

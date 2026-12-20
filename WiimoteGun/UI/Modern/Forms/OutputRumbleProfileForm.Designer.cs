@@ -252,6 +252,7 @@ namespace WiimoteGun.UI.Modern.Forms
             this.ShowInTaskbar = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Output rumble";
+            this.TopMost = true;
             ((System.ComponentModel.ISupportInitialize)(this.trkFire)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.trkDamage)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.numFireDur)).EndInit();

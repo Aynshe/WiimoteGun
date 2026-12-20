@@ -6,11 +6,15 @@ Wiimote4Guns Changelog
 - **Command line close**: `WiimoteGun.exe close` (also `-close` / `/close`) now requests a graceful shutdown of the running instance instead of doing nothing. The instance runs its normal cleanup and unregister path, so the service crash watchdog does **not** restart WiimoteGun. This is the recommended command-line way to stop the app from a script.
 - **README command line documentation**: the command line section now documents `close`, `-restart`, `-menu`, `-presetup`, `-refresh`, `-remap`, `-esgamestart`, `-esgameend`.
 - **Setup installation folder**: `W4G_Setup` no longer rejects a missing `<RetroBat>\plugins\Wiimote4Guns` folder. It creates the target recursively just before extraction. Browsing to a folder adds `Wiimote4Guns` once, while an already-selected `Wiimote4Guns` folder and a renamed folder are preserved.
+- **Mouse Wheel Up / Down remapping**: added `Mouse Wheel Up` and `Mouse Wheel Down` to button assignment (Mouse/IR, motion actions, and GamePad hybrid mode). Each press emits a single scroll notch on the rising edge (no hold spam).
+- **Overlay foreground fix (Home + Plus)**: dialogs opened from the always-on-top overlay (Assign Button key selector, Hotkeys editor/input/key capture, Output Rumble, and Help) now open above the overlay instead of hiding behind it, and system file/folder dialogs temporarily lower the overlay while open.
 
 ### [FR] Divers
 - **Commande close** : `WiimoteGun.exe close` (également `-close` / `/close`) demande désormais une fermeture propre de l’instance en cours au lieu de ne rien faire. L’instance exécute son nettoyage et sa désinscription normaux, donc le watchdog de crash du service **ne redémarre pas** WiimoteGun. C’est la méthode recommandée pour arrêter l’application depuis un script.
 - **Documentation ligne de commande README** : la section ligne de commande documente maintenant `close`, `-restart`, `-menu`, `-presetup`, `-refresh`, `-remap`, `-esgamestart`, `-esgameend`.
 - **Dossier d’installation du setup** : `W4G_Setup` ne rejette plus un dossier `<RetroBat>\plugins\Wiimote4Guns` manquant. Il crée la cible récursivement juste avant l’extraction. La sélection d’un dossier ajoute `Wiimote4Guns` une seule fois, tandis qu’un dossier `Wiimote4Guns` déjà sélectionné ou un dossier renommé est conservé.
+- **Remapping Mouse Wheel Up / Down** : ajout de `Mouse Wheel Up` et `Mouse Wheel Down` dans l’assignation des boutons (Mouse/IR, actions de mouvement et mode hybride GamePad). Chaque appui envoie un seul cran sur front montant (sans répétition en maintien).
+- **Correctif premier plan en mode overlay (Home + Plus)** : les fenêtres ouvertes depuis l’overlay toujours au premier plan (sélecteur de touche Assign Button, éditeur/saisie/capture de Hotkeys, Output Rumble et Aide) s’affichent désormais devant l’overlay au lieu de passer derrière, et les sélecteurs système fichier/dossier abaissent temporairement l’overlay pendant leur ouverture.
 
 ## v3.1.8.0
 

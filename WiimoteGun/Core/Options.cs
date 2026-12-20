@@ -13,7 +13,9 @@ namespace WiimoteGun
         None,
         LeftMouse,
         RightMouse,
-        MiddleMouse
+        MiddleMouse,
+        MouseWheelUp,
+        MouseWheelDown
     }
 
     public class ButtonAction

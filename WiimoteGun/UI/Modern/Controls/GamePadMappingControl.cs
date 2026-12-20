@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -1325,7 +1325,14 @@ namespace WiimoteGun.Controls
             {
                 ofd.Filter = "Executables (*.exe)|*.exe";
                 ofd.Title = "Select Game/Application Executable for GamePad Profile";
-                if (ofd.ShowDialog() == DialogResult.OK)
+                // [V61-ZORDER] EN/FR: system OpenFileDialog is NOT TopMost; temporarily drop owner's TopMost.
+                Form ownerForm = this.FindForm();
+                bool restoreOwnerTop = ownerForm != null && ownerForm.TopMost;
+                if (restoreOwnerTop) ownerForm.TopMost = false;
+                DialogResult ofdResult;
+                try { ofdResult = ofd.ShowDialog(ownerForm); }
+                finally { if (restoreOwnerTop) ownerForm.TopMost = true; }
+                if (ofdResult == DialogResult.OK)
                 {
                     _selectedExeName = Path.GetFileName(ofd.FileName);
                     _selectedExePath = ofd.FileName;
@@ -1824,6 +1831,8 @@ namespace WiimoteGun.Controls
                 menu.Items.Add("Mouse Left Click", null, (s2, e2) => { actionSetter(new ButtonAction(SpecialAction.LeftMouse)); btnAction.Text = "Hybrid: Mouse Left Click"; });
                 menu.Items.Add("Mouse Right Click", null, (s2, e2) => { actionSetter(new ButtonAction(SpecialAction.RightMouse)); btnAction.Text = "Hybrid: Mouse Right Click"; });
                 menu.Items.Add("Mouse Middle Click", null, (s2, e2) => { actionSetter(new ButtonAction(SpecialAction.MiddleMouse)); btnAction.Text = "Hybrid: Mouse Middle Click"; });
+                menu.Items.Add("Mouse Wheel Up", null, (s2, e2) => { actionSetter(new ButtonAction(SpecialAction.MouseWheelUp)); btnAction.Text = "Hybrid: Mouse Wheel Up"; });
+                menu.Items.Add("Mouse Wheel Down", null, (s2, e2) => { actionSetter(new ButtonAction(SpecialAction.MouseWheelDown)); btnAction.Text = "Hybrid: Mouse Wheel Down"; });
                 menu.Items.Add("-");
                 menu.Items.Add("Keyboard Key...", null, (s2, e2) => {
                     using (var keyDialog = new KeySelectorDialog())
@@ -1911,6 +1920,8 @@ namespace WiimoteGun.Controls
                     case SpecialAction.LeftMouse: return "Mouse Left Click";
                     case SpecialAction.RightMouse: return "Mouse Right Click";
                     case SpecialAction.MiddleMouse: return "Mouse Middle Click";
+                    case SpecialAction.MouseWheelUp: return "Mouse Wheel Up";
+                    case SpecialAction.MouseWheelDown: return "Mouse Wheel Down";
                     default: return action.Special.ToString();
                 }
             }
@@ -2042,6 +2053,8 @@ namespace WiimoteGun.Controls
                 menu.Items.Add("Mouse Left Click", null, (s2, e2) => { hybridSetter(new ButtonAction(SpecialAction.LeftMouse)); btnAction.Text = "Hybrid: Mouse Left Click"; });
                 menu.Items.Add("Mouse Right Click", null, (s2, e2) => { hybridSetter(new ButtonAction(SpecialAction.RightMouse)); btnAction.Text = "Hybrid: Mouse Right Click"; });
                 menu.Items.Add("Mouse Middle Click", null, (s2, e2) => { hybridSetter(new ButtonAction(SpecialAction.MiddleMouse)); btnAction.Text = "Hybrid: Mouse Middle Click"; });
+                menu.Items.Add("Mouse Wheel Up", null, (s2, e2) => { hybridSetter(new ButtonAction(SpecialAction.MouseWheelUp)); btnAction.Text = "Hybrid: Mouse Wheel Up"; });
+                menu.Items.Add("Mouse Wheel Down", null, (s2, e2) => { hybridSetter(new ButtonAction(SpecialAction.MouseWheelDown)); btnAction.Text = "Hybrid: Mouse Wheel Down"; });
                 menu.Items.Add("-");
                 menu.Items.Add("Keyboard Key...", null, (s2, e2) => {
                     using (var keyDialog = new KeySelectorDialog())

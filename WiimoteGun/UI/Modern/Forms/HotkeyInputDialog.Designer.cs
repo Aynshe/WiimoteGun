@@ -298,6 +298,7 @@ namespace WiimoteGun
             this.Name = "HotkeyInputDialog";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Hotkey";
+            this.TopMost = true;
             this._grpShort.ResumeLayout(false);
             this._grpShort.PerformLayout();
             this._grpLong.ResumeLayout(false);

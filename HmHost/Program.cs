@@ -714,7 +714,11 @@ internal static class Program
                 MemoryMarshal.Write(rep.Slice(4), ref uy);
                 rep[6] = unchecked((byte)wheel);
                 c.SubmitRawExtendedReport(rep);
-                _lastMouseFrame[p - 1] = rep.ToArray();
+                // EN/FR: Clear wheel delta in the cached watchdog frame so a single
+                //     scroll tick is never re-emitted by the keep-alive loop.
+                var cached = rep.ToArray();
+                cached[6] = 0;
+                _lastMouseFrame[p - 1] = cached;
                 _lastMouseUtc[p - 1] = DateTime.UtcNow;
             }
         }

@@ -22,6 +22,7 @@ namespace WiimoteGun
         internal HmFrameKind Kind;
         internal int PlayerIndex;
         internal int ButtonState;
+        internal bool CanCoalesce;
     }
 
     /// <summary>
@@ -72,7 +73,7 @@ namespace WiimoteGun
                 {
                     int lastIndex = (_head + _count - 1) % _entries.Length;
                     HmFrameMessage last = _entries[lastIndex];
-                    if (last.Kind == kind && last.PlayerIndex == playerIndex && last.ButtonState == buttonState)
+                    if (last.CanCoalesce && last.Kind == kind && last.PlayerIndex == playerIndex && last.ButtonState == buttonState)
                     {
                         last.Text = text;
                         last.Binary = binary;
@@ -93,7 +94,8 @@ namespace WiimoteGun
                     Timestamp = timestamp,
                     Kind = kind,
                     PlayerIndex = playerIndex,
-                    ButtonState = buttonState
+                    ButtonState = buttonState,
+                    CanCoalesce = allowCoalesce
                 };
                 _count++;
                 _totalEnqueued++;

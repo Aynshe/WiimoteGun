@@ -851,7 +851,14 @@ namespace WiimoteGun.Controls
                 if (!string.IsNullOrEmpty(targetTextBox.Text) && System.IO.Directory.Exists(targetTextBox.Text))
                     fbd.SelectedPath = targetTextBox.Text;
 
-                if (fbd.ShowDialog(this.FindForm()) == DialogResult.OK)
+                // [V61-ZORDER] EN/FR: system FolderBrowserDialog is NOT TopMost; temporarily drop owner's TopMost.
+                Form ownerForm = this.FindForm();
+                bool restoreOwnerTop = ownerForm != null && ownerForm.TopMost;
+                if (restoreOwnerTop) ownerForm.TopMost = false;
+                DialogResult fbdResult;
+                try { fbdResult = fbd.ShowDialog(ownerForm); }
+                finally { if (restoreOwnerTop) ownerForm.TopMost = true; }
+                if (fbdResult == DialogResult.OK)
                 {
                     targetTextBox.Text = fbd.SelectedPath;
                 }
