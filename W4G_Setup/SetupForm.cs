@@ -75,7 +75,11 @@ namespace W4G_Setup
                         "Select the installation folder",
                         "Sélectionnez le dossier d'installation");
                     if (fbd.ShowDialog() == DialogResult.OK)
-                        txtInstallPath.Text = fbd.SelectedPath;
+                    {
+                        // EN: show the target NOW so the user can still rename it; the field is the exact install dir.
+                        // FR: afficher la cible MAINTENANT pour que l'utilisateur puisse la renommer ; le champ est le dossier d'installation exact.
+                        txtInstallPath.Text = Program.GetInstallDirForSelection(fbd.SelectedPath);
+                    }
                 }
             };
 
@@ -413,8 +417,8 @@ namespace W4G_Setup
         // ========== Setup logic ==========
         private void RunSetup()
         {
-            string installDir = txtInstallPath.Text.Trim();
-            if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir))
+string installDir = txtInstallPath.Text.Trim();
+            if (string.IsNullOrEmpty(installDir))
             {
                 MessageBox.Show(this,
                     Program.L("Please select a valid installation folder.",
@@ -422,6 +426,11 @@ namespace W4G_Setup
                     "Wiimote4Guns Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+
+            // EN: Do NOT reject a missing install dir anymore: fresh installs need it.
+            //     The directory is created right before extraction.
+            // FR: NE PAS rejeter un dossier d'installation manquant : une nouvelle
+            //     installation le nécessite. Il est créé juste avant l'extraction.
 
             string installedVersion = Program.GetInstalledVersion(installDir);
             btnInstall.Enabled = false;
@@ -525,6 +534,13 @@ namespace W4G_Setup
             progress.Value = 25;
             SetStatus(Program.L("Extracting...", "Extraction..."));
             string extractError;
+            string installDirError;
+            if (!Program.EnsureInstallDirectory(installDir, out installDirError))
+            {
+                ShowError(installDirError);
+                return;
+            }
+
             if (!Program.DownloadAndExtract(sourcePath, installDir, out extractError))
             {
                 ShowError("Extraction failed: " + extractError);

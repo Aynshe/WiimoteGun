@@ -202,6 +202,7 @@ namespace WiimoteGun
             this.Name = "HotkeyEditorDialog";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Hotkeys Configuration";
+            this.TopMost = true;
             this.ResumeLayout(false);
             this.PerformLayout();
 

@@ -4,6 +4,14 @@ All notable changes to Wiimote4Guns will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [3.1.9.0] - 2026-12-08
+
+- **Command line close**: `WiimoteGun.exe close` (also `-close` / `/close`) now requests a graceful shutdown of the running instance instead of doing nothing. The instance runs its normal cleanup and unregister path, so the service crash watchdog does **not** restart WiimoteGun. This is the recommended command-line way to stop the app from a script.
+- **README command line documentation**: the command line section now documents `close`, `-restart`, `-menu`, `-presetup`, `-refresh`, `-remap`, `-esgamestart`, `-esgameend`.
+- **Setup installation folder**: `W4G_Setup` no longer rejects a missing `<RetroBat>\plugins\Wiimote4Guns` folder. It creates the target recursively just before extraction. Browsing to a folder adds `Wiimote4Guns` once, while an already-selected `Wiimote4Guns` folder and a renamed folder are preserved.
+- **Mouse Wheel Up / Down remapping**: added `Mouse Wheel Up` and `Mouse Wheel Down` to button assignment (Mouse/IR, motion actions, and GamePad hybrid mode). Each press emits a single scroll notch on the rising edge (no hold spam).
+- **Overlay foreground fix (Home + Plus)**: dialogs opened from the always-on-top overlay (Assign Button key selector, Hotkeys editor/input/key capture, Output Rumble, and Help) now open above the overlay instead of hiding behind it, and system file/folder dialogs temporarily lower the overlay while open.
+
 ## [3.1.8.0] - 2026-11-21
 
 - **DolphinBar Wiimote detection**: more reliable detection of Wiimote connections and disconnections to cut down on DolphinBar false positives; should help prevent unexpected resets during use and improve input cleanup.

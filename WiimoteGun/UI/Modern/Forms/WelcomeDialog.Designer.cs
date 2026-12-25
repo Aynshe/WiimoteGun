@@ -76,6 +76,7 @@ namespace WiimoteGun
             this.Name = "WelcomeDialog";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Text = "Wiimote4Guns - First Launch";
+            this.TopMost = true;
             this.ResumeLayout(false);
 
         }

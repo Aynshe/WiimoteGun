@@ -99,6 +99,7 @@ namespace WiimoteGun
             this.Name = "KeySelectorDialog";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Select Keyboard Key";
+            this.TopMost = true;
             this.ResumeLayout(false);
             this.PerformLayout();
 
