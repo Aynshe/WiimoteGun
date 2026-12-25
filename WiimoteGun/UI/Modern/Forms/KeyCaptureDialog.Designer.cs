@@ -108,6 +108,7 @@ namespace WiimoteGun
             this.Name = "KeyCaptureDialog";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Capture Keys";
+            this.TopMost = true;
             this.ResumeLayout(false);
             this.PerformLayout();
         }

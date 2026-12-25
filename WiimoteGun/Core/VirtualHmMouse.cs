@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Threading;
 
 namespace WiimoteGun
 {
@@ -27,6 +29,10 @@ namespace WiimoteGun
         private bool _leftButtonPressed = false;
         private bool _rightButtonPressed = false;
         private bool _middleButtonPressed = false;
+        // EN/FR: Hold pure move-only frames briefly after a wheel tick so 500 Hz virtual polling
+        //     cannot overwrite the single shared-memory HID slot before WUDFHost reads it.
+        private static readonly long WheelGuardTicks = (Stopwatch.Frequency * 15) / 1000;
+        private long _lastWheelTimestamp = 0;
 
         // Delegate for weapon rumble trigger (EN/FR: Délégué pour déclenchement vibration arme)
         public Action<bool> OnLeftMouseButtonChanged;
@@ -58,7 +64,7 @@ namespace WiimoteGun
         /// <param name="rightButton">Right button state</param>
         /// <param name="middleButton">Middle button state</param>
         /// <param name="moveCursor">Whether to move cursor (EN/FR: Si on doit déplacer le curseur)</param>
-        public void UpdateMouse(int x, int y, bool leftButton, bool rightButton, bool middleButton, bool moveCursor = true, bool isAbsolute = true)
+        public void UpdateMouse(int x, int y, bool leftButton, bool rightButton, bool middleButton, bool moveCursor = true, bool isAbsolute = true, int wheel = 0)
         {
             if (_disposed)
                 return;
@@ -85,9 +91,26 @@ namespace WiimoteGun
                 // (EN/FR: Bits boutons : 1=Gauche 2=Droit 4=Milieu - identiques au descripteur vmulti)
                 int buttons = (leftButton ? 1 : 0) | (rightButton ? 2 : 0) | (middleButton ? 4 : 0);
 
-                // Send if moving cursor or buttons changed (EN/FR: Envoyer si déplacement curseur ou boutons changés)
-                if (moveCursor || buttonChanged)
+                // Send if moving cursor, buttons changed, or wheel scrolled
+                // (EN/FR: Envoyer si déplacement curseur, boutons changés ou molette)
+                if (moveCursor || buttonChanged || wheel != 0)
                 {
+                    int clampedWheel = Math.Max(-127, Math.Min(127, wheel));
+
+                    // EN/FR: Do not let a move-only frame stomp a just-sent wheel tick in the
+                    //     single HIDMaestro shared-memory slot before WUDFHost consumes it.
+                    if (clampedWheel == 0 && !buttonChanged)
+                    {
+                        long lastWheel = Interlocked.Read(ref _lastWheelTimestamp);
+                        if (lastWheel != 0 && Stopwatch.GetTimestamp() - lastWheel < WheelGuardTicks)
+                            return;
+                    }
+
+                    if (clampedWheel != 0)
+                    {
+                        Interlocked.Exchange(ref _lastWheelTimestamp, Stopwatch.GetTimestamp());
+                    }
+
                     if (isAbsolute)
                     {
                         // Clamp and scale coordinates (EN/FR: Limiter et mettre à l'échelle les coordonnées)
@@ -98,7 +121,7 @@ namespace WiimoteGun
                         int hmX = (int)(absX * SCALE_FACTOR);
                         int hmY = (int)(absY * SCALE_FACTOR);
 
-                        HmFrameClient.SendMouse(_playerIndex, hmX, hmY, buttons, 0);
+                        HmFrameClient.SendMouse(_playerIndex, hmX, hmY, buttons, clampedWheel);
                     }
                     else
                     {
@@ -107,7 +130,7 @@ namespace WiimoteGun
                         sbyte dx = (sbyte)Math.Max(-127, Math.Min(127, x));
                         sbyte dy = (sbyte)Math.Max(-127, Math.Min(127, y));
 
-                        HmFrameClient.SendMouseRelative(_playerIndex, dx, dy, buttons, 0);
+                        HmFrameClient.SendMouseRelative(_playerIndex, dx, dy, buttons, clampedWheel);
                     }
                 }
             }

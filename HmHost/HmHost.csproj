@@ -12,7 +12,7 @@
     <AssemblyName>HmHost</AssemblyName>
     <RootNamespace>HmHost</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <Version>3.1.8.0</Version>
+    <Version>3.1.9.0</Version>
     <NoWarn>CA1416;CS9191</NoWarn>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>

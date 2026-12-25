@@ -75,7 +75,7 @@ namespace WiimoteGun
         /// <param name="rightButton">Right button state</param>
         /// <param name="middleButton">Middle button state</param>
         /// <param name="moveCursor">Whether to move cursor (EN/FR: Si on doit déplacer le curseur)</param>
-        public void UpdateMouse(int x, int y, bool leftButton, bool rightButton, bool middleButton, bool moveCursor = true, bool isAbsolute = true)
+        public void UpdateMouse(int x, int y, bool leftButton, bool rightButton, bool middleButton, bool moveCursor = true, bool isAbsolute = true, int wheel = 0)
         {
             if (_client == null || _disposed)
                 return;
@@ -104,9 +104,12 @@ namespace WiimoteGun
                 if (rightButton) buttons |= VMultiMouseButton.Right;
                 if (middleButton) buttons |= VMultiMouseButton.Middle;
 
-                // Send if moving cursor or buttons changed (EN/FR: Envoyer si déplacement curseur ou boutons changés)
-                if (moveCursor || buttonChanged)
+                // Send if moving cursor, buttons changed, or wheel scrolled
+                // (EN/FR: Envoyer si déplacement curseur, boutons changés ou molette)
+                if (moveCursor || buttonChanged || wheel != 0)
                 {
+                    sbyte clampedWheel = (sbyte)Math.Max(-127, Math.Min(127, wheel));
+
                     if (isAbsolute)
                     {
                         // Clamp and scale coordinates (EN/FR: Limiter et mettre à l'échelle les coordonnées)
@@ -117,7 +120,7 @@ namespace WiimoteGun
                         ushort vmultiX = (ushort)(absX * SCALE_FACTOR);
                         ushort vmultiY = (ushort)(absY * SCALE_FACTOR);
 
-                        _client.UpdateMouse(vmultiX, vmultiY, buttons, 0);
+                        _client.UpdateMouse(vmultiX, vmultiY, buttons, unchecked((byte)clampedWheel));
                     }
                     else
                     {
@@ -126,7 +129,7 @@ namespace WiimoteGun
                         sbyte dx = (sbyte)Math.Max(-127, Math.Min(127, x));
                         sbyte dy = (sbyte)Math.Max(-127, Math.Min(127, y));
 
-                        _client.UpdateRelativeMouse(dx, dy, buttons, 0);
+                        _client.UpdateRelativeMouse(dx, dy, buttons, clampedWheel);
                     }
                 }
             }

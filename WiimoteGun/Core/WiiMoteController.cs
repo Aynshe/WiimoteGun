@@ -201,6 +201,8 @@ namespace WiimoteGun
         private bool _lastLeft_Raw = false;
         private bool _lastRight_Raw = false;
         private bool _lastMiddle_Raw = false;
+        private bool _lastWheelUp_Raw = false;
+        private bool _lastWheelDown_Raw = false;
         private bool _lastMoveCursor_Raw = false;
         private DateTime _lastProcessingTime = DateTime.MinValue;
         private DateTime _lastAnyReportTime = DateTime.MinValue; // Last report time, real OR virtual (EN/FR: Temps dernier rapport, réel OU virtuel)
@@ -213,6 +215,8 @@ namespace WiimoteGun
         private bool _lastHybridLeft = false;
         private bool _lastHybridRight = false;
         private bool _lastHybridMiddle = false;
+        private bool _lastHybridWheelUp = false;
+        private bool _lastHybridWheelDown = false;
         private bool _suppressLeftClickUntilRelease = false;
 
         private bool _lastAccelWiimoteUp = false;
@@ -1683,6 +1687,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 bool isOnScreen = scaledPos.HasValue;
 
                 bool mLeft = false, mRight = false, mMiddle = false;
+                bool mWheelUp = false, mWheelDown = false;
                 int finalX = _lastX, finalY = _lastY;
                 bool reloadTriggered = false; // Define here to be accessible in processMouseMotion
 
@@ -1698,6 +1703,8 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                     mLeft = isButtonPressed(SpecialAction.LeftMouse, buttons, nunchuk, hasNunchuk);
                     mRight = isButtonPressed(SpecialAction.RightMouse, buttons, nunchuk, hasNunchuk);
                     mMiddle = isButtonPressed(SpecialAction.MiddleMouse, buttons, nunchuk, hasNunchuk);
+                    mWheelUp = isButtonPressed(SpecialAction.MouseWheelUp, buttons, nunchuk, hasNunchuk);
+                    mWheelDown = isButtonPressed(SpecialAction.MouseWheelDown, buttons, nunchuk, hasNunchuk);
 
                     // 2. Gesture Logic (Shake, Grenade) (EN/FR: Logique des gestes)
                     bool shakeDetected = CheckShake(e.WiimoteState);
@@ -2228,8 +2235,10 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                             if (action.Special == SpecialAction.LeftMouse && isPressed) mLeft = true;
                             if (action.Special == SpecialAction.RightMouse && isPressed) mRight = true;
                             if (action.Special == SpecialAction.MiddleMouse && isPressed) mMiddle = true;
+                            if (action.Special == SpecialAction.MouseWheelUp && isPressed) mWheelUp = true;
+                            if (action.Special == SpecialAction.MouseWheelDown && isPressed) mWheelDown = true;
                         }
-                    };
+                };
 
                     // --- Accel & Gyro Motion Actions Processing (EN/FR: Traitement des actions de mouvement Accel & Gyro) ---
                     // EN: Skip all accelerometer and gyro motion actions if disabled via settings
@@ -2366,6 +2375,12 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                     // --- FINALLY: Send Mouse State (EN/FR: ENFIN : Envoyer l'état de la souris) ---
                     if (_virtualMouse != null)
                     {
+                        // EN/FR: Emit wheel ticks on rising edge only (1 notch per press, no hold spam)
+                        int wheelDelta = 0;
+                        if (mWheelUp && !_lastWheelUp_Raw) wheelDelta += 1;
+                        if (mWheelDown && !_lastWheelDown_Raw) wheelDelta -= 1;
+                        _lastWheelUp_Raw = mWheelUp;
+                        _lastWheelDown_Raw = mWheelDown;
                         // [FIX V23a/V23b] Movement is delegated to the prediction thread ONLY when it
                         // actually runs (rate > 0). At rate 0 the prediction is disabled, so the real
                         // thread must move the cursor or it freezes (observed: pointer static until a button press).
@@ -2378,20 +2393,20 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                         {
                             // Real thread only sends clicks, Virtual Polling thread handles cursor movement
                             // We MUST pass isAbsolute=true and _lastX_Raw/_lastY_Raw so VMulti uses the absolute digitizer for clicks
-                            _virtualMouse.UpdateMouse(_lastX_Raw, _lastY_Raw, mLeft, mRight, mMiddle, false, true);
+                            _virtualMouse.UpdateMouse(_lastX_Raw, _lastY_Raw, mLeft, mRight, mMiddle, false, true, wheelDelta);
                         }
                         else
                         {
                             // Standard polling (or Virtual Polling with low target rate) handles both cursor movement and clicks
                             if (_lastMoveCursor_Raw)
-                                _virtualMouse.UpdateMouse(_lastX_Raw, _lastY_Raw, mLeft, mRight, mMiddle, true, true);
+                                _virtualMouse.UpdateMouse(_lastX_Raw, _lastY_Raw, mLeft, mRight, mMiddle, true, true, wheelDelta);
                             else
                             {
                                 // EN: When off-screen, only send button states without moving/locking the cursor,
                                 // allowing the physical PC mouse to retain control freely.
                                 // FR: Hors écran, envoyer uniquement l'état des boutons sans déplacer/bloquer le curseur,
                                 // laissant la souris physique du PC totalement libre.
-                                _virtualMouse.UpdateMouse(_lastX_Raw, _lastY_Raw, mLeft, mRight, mMiddle, false, true);
+                                _virtualMouse.UpdateMouse(_lastX_Raw, _lastY_Raw, mLeft, mRight, mMiddle, false, true, wheelDelta);
                             }
                         }
                     }
@@ -4376,6 +4391,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                 bool isHybridStable = isHybridActive && (GetNow() - _hybridActivationTime).TotalMilliseconds >= 50;
 
                 bool hLeft = false, hRight = false, hMiddle = false;
+                bool hWheelUp = false, hWheelDown = false;
 
                 // (EN/FR: Les actions hybrides s'exécutent si le mode est actif OU si le bouton est celui qui active le mode)
                 // (This fixes the bug where the trigger button itself wouldn't fire its action)
@@ -4428,6 +4444,18 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                             hMiddle = true;
 #pragma warning restore CS0219
                         }
+                    }
+                    if (action.Special == SpecialAction.MouseWheelUp && effectivePressed)
+                    {
+                        bool isTriggerBtn = (buttonId == mappings.HybridTriggerButton);
+                        if (isTriggerBtn && (GetNow() - _hybridActivationTime).TotalMilliseconds < 20) { }
+                        else hWheelUp = true;
+                    }
+                    if (action.Special == SpecialAction.MouseWheelDown && effectivePressed)
+                    {
+                        bool isTriggerBtn = (buttonId == mappings.HybridTriggerButton);
+                        if (isTriggerBtn && (GetNow() - _hybridActivationTime).TotalMilliseconds < 20) { }
+                        else hWheelDown = true;
                     }
                 };
 
@@ -5203,18 +5231,24 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
 
                 if (_virtualMouse != null)
                 {
+                    // EN/FR: Emit wheel ticks on rising edge only (1 notch per press, no hold spam)
+                    int hWheelDelta = 0;
+                    if (hWheelUp && !_lastHybridWheelUp) hWheelDelta += 1;
+                    if (hWheelDown && !_lastHybridWheelDown) hWheelDelta -= 1;
+                    _lastHybridWheelUp = hWheelUp;
+                    _lastHybridWheelDown = hWheelDown;
                     bool wantsMouseMovement = isHybridActive && mappings.IRHybridAsMouse;
-                    bool hasMouseActivity = hLeft || hRight || hMiddle || _lastHybridLeft || _lastHybridRight || _lastHybridMiddle || wantsMouseMovement || _lastRuntimeWantsMouse;
+                    bool hasMouseActivity = hLeft || hRight || hMiddle || _lastHybridLeft || _lastHybridRight || _lastHybridMiddle || hWheelDelta != 0 || wantsMouseMovement || _lastRuntimeWantsMouse;
 
                     if (hasMouseActivity)
                     {
                         if (wantsMouseMovement && irFound)
                         {
-                            _virtualMouse.UpdateMouse((int)scaledPos.Value.X, (int)scaledPos.Value.Y, hLeft, hRight, hMiddle, true, true);
+                            _virtualMouse.UpdateMouse((int)scaledPos.Value.X, (int)scaledPos.Value.Y, hLeft, hRight, hMiddle, true, true, hWheelDelta);
                         }
                         else
                         {
-                            _virtualMouse.UpdateMouse(0, 0, hLeft, hRight, hMiddle, false, false);
+                            _virtualMouse.UpdateMouse(0, 0, hLeft, hRight, hMiddle, false, false, hWheelDelta);
                         }
 
                         _lastHybridLeft = hLeft;

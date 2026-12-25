@@ -232,10 +232,14 @@ wiimotegun.exe [arguments]
 ```
 
 ### Arguments
+- `close` / `-close` / `/close`: Requests a **graceful shutdown** of the running instance (same cleanup as tray Exit). Preferred over `taskkill`, because the service watchdog sees the clean unregister and does **not** restart WiimoteGun
 - `-refresh`: Reloads configuration and restarts the running instance
+- `-restart`: Waits for the previous instance to exit before starting the new one
 - `-remap "subfolder/profile.remap"`: Loads a specific remap profile (**hot-reload without restart**)
+- `-menu`: Opens the windowed configuration overlay
 - `-esgamestart [es-args]`: EmulationStation **game-start hook** — passes the EmulationStation command line so Wiimote4Guns detects the launched game and auto-loads the matching profile (configured as `WiimoteGun.exe -esgamestart %*` in ES; also usable as a simple argument)
 - `-esgameend`: EmulationStation **game-end hook** — clears the detected game state (configured as `WiimoteGun.exe -esgameend %*` in ES; also usable as a simple argument)
+- `-presetup`: **Silent setup helper** — writes LED layout / Hybrid PnP options to `settings.cfg`, then exits without starting the UI (used by the Setup Wizard)
 
 ## 🎮 Remap Profiles
 

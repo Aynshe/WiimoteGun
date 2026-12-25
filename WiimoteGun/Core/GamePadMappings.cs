@@ -642,7 +642,9 @@ namespace WiimoteGun
             if (action == null) return false;
             return action.Special == SpecialAction.LeftMouse || 
                    action.Special == SpecialAction.RightMouse || 
-                   action.Special == SpecialAction.MiddleMouse;
+                   action.Special == SpecialAction.MiddleMouse ||
+                   action.Special == SpecialAction.MouseWheelUp ||
+                   action.Special == SpecialAction.MouseWheelDown;
         }
     }
 }

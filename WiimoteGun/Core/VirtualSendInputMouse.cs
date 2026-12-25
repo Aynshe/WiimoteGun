@@ -37,8 +37,10 @@ namespace WiimoteGun
         private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
         private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
         private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+        private const uint MOUSEEVENTF_WHEEL = 0x0800;
         private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
         private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+        private const int WHEEL_DELTA = 120;
 
         [DllImport("user32.dll")]
         private static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
@@ -64,7 +66,7 @@ namespace WiimoteGun
             SimpleLogger.Instance.Info("VirtualSendInputMouse initialized (mouse_event mode - single player)");
         }
 
-        public void UpdateMouse(int x, int y, bool leftButton, bool rightButton, bool middleButton, bool moveCursor = true, bool isAbsolute = true)
+        public void UpdateMouse(int x, int y, bool leftButton, bool rightButton, bool middleButton, bool moveCursor = true, bool isAbsolute = true, int wheel = 0)
         {
             try
             {
@@ -106,6 +108,13 @@ namespace WiimoteGun
                     needsUpdate = true;
                 }
 
+                int inputCount = (needsUpdate ? 1 : 0) + (wheel != 0 ? 1 : 0);
+                if (inputCount == 0)
+                    return;
+
+                INPUT[] inputs = new INPUT[inputCount];
+                int idx = 0;
+
                 if (needsUpdate)
                 {
                     int dx = 0;
@@ -142,17 +151,28 @@ namespace WiimoteGun
                         dy = y;
                     }
 
-                    INPUT[] inputs = new INPUT[1];
-                    inputs[0].type = INPUT_MOUSE;
-                    inputs[0].mi.dx = dx;
-                    inputs[0].mi.dy = dy;
-                    inputs[0].mi.mouseData = 0;
-                    inputs[0].mi.dwFlags = sendInputFlags;
-                    inputs[0].mi.time = 0;
-                    inputs[0].mi.dwExtraInfo = IntPtr.Zero;
-
-                    SendInput(1, inputs, Marshal.SizeOf(typeof(INPUT)));
+                    inputs[idx].type = INPUT_MOUSE;
+                    inputs[idx].mi.dx = dx;
+                    inputs[idx].mi.dy = dy;
+                    inputs[idx].mi.mouseData = 0;
+                    inputs[idx].mi.dwFlags = sendInputFlags;
+                    inputs[idx].mi.time = 0;
+                    inputs[idx].mi.dwExtraInfo = IntPtr.Zero;
+                    idx++;
                 }
+
+                if (wheel != 0)
+                {
+                    inputs[idx].type = INPUT_MOUSE;
+                    inputs[idx].mi.dx = 0;
+                    inputs[idx].mi.dy = 0;
+                    inputs[idx].mi.mouseData = unchecked((uint)(wheel * WHEEL_DELTA));
+                    inputs[idx].mi.dwFlags = MOUSEEVENTF_WHEEL;
+                    inputs[idx].mi.time = 0;
+                    inputs[idx].mi.dwExtraInfo = IntPtr.Zero;
+                }
+
+                SendInput((uint)inputCount, inputs, Marshal.SizeOf(typeof(INPUT)));
             }
             catch (Exception ex)
             {
