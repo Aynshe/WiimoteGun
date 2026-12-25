@@ -117,7 +117,9 @@ namespace WiimoteGun
         private bool _wasOnScreen = false;
         private bool _hasAimedAtScreenOnce = false; // Must aim at screen first before reload can trigger (EN/FR: Doit viser l'écran avant autorisation reload)
         private bool _offScreenReloadPerformed = false; // Only 1 AUTO reload allowed per off-screen session (EN/FR: 1 seul reload AUTO par session hors écran)
-        private int _offScreenReloadClickSequence = 0; // 0=idle, 1-3=holding right click, -1=done
+        private int _offScreenReloadClickSequence = 0; // 0=idle, 1-3=holding configured auto reload action, -1=done
+        private System.Windows.Forms.Keys _offScreenAutoHeldKey = System.Windows.Forms.Keys.None;
+        private ButtonAction _offScreenAutoActiveAction = null;
         private bool _osTriggerReloadWasActive = false; // [V55u] Previous frame state of the off-screen trigger→reload redirect (edge detection for log/rumble)
         private DateTime _lastAutoReloadTime = DateTime.MinValue; // Cooldown for auto-reload (EN/FR: Cooldown pour rechargement auto)
         private int _onScreenConsecutiveFrames = 0; // Stability counter for on-screen (EN/FR: Compteur de stabilité sur l'écran)
@@ -1766,6 +1768,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                     {
                         if (tcCoverActive)
                         {
+                            ReleaseOffScreenAutoReloadKey();
                             // [V55] TC Cover: OFF-screen = in cover (planque) → RELEASE the TC
                             // button so the game registers the hide. Lock all mouse outputs.
                             // (EN/FR: Planque TC : HORS écran = en planque → RELÂCHER le bouton TC
@@ -1877,27 +1880,53 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                                         }
                                         else
                                         {
+                                            _offScreenAutoActiveAction = ResolveOffScreenAutoReloadAction().Clone();
                                             _offScreenReloadClickSequence = 1;
                                             _lastAutoReloadTime = now;
                                             _offScreenReloadPerformed = true;
                                             reloadTriggered = true;
                                             TriggerReloadRumble(); // [V55y] Configurable reload rumble (EN/FR: Vibration recharge paramétrable)
-                                            SimpleLogger.Instance.Info($"[P{PlayerIndex}] Auto-reload sequence started (1x mRight)");
+                                            SimpleLogger.Instance.Info($"[P{PlayerIndex}] Auto-reload sequence started (1x {_offScreenAutoActiveAction})");
                                         }
                                     }
 
                                     if (_offScreenReloadClickSequence > 0)
                                     {
-                                        if (_offScreenReloadClickSequence <= 3) // Hold right-click for 3 frames to ensure game registers it
+                                        ButtonAction autoAction = _offScreenAutoActiveAction ?? ResolveOffScreenAutoReloadAction();
+                                        if (_offScreenReloadClickSequence <= 3) // Hold for 3 frames to ensure game registers it
                                         {
-                                            mRight = true;
+                                            if (autoAction.Special == SpecialAction.LeftMouse)
+                                                mLeft = true;
+                                            else if (autoAction.Special == SpecialAction.RightMouse)
+                                                mRight = true;
+                                            else if (autoAction.Special == SpecialAction.MiddleMouse)
+                                                mMiddle = true;
+                                            else if (autoAction.Special == SpecialAction.MouseWheelUp && _offScreenReloadClickSequence == 1)
+                                                mWheelUp = true;
+                                            else if (autoAction.Special == SpecialAction.MouseWheelDown && _offScreenReloadClickSequence == 1)
+                                                mWheelDown = true;
+                                            else if (autoAction.Special == SpecialAction.None && autoAction.Key != System.Windows.Forms.Keys.None)
+                                            {
+                                                if (_joy != null && _joy.IsEnabled && _offScreenAutoHeldKey != autoAction.Key)
+                                                {
+                                                    ReleaseOffScreenAutoReloadKey();
+                                                    _joy.SendKeyEvent(autoAction.Key, true);
+                                                    _offScreenAutoHeldKey = autoAction.Key;
+                                                    _offScreenAutoActiveAction = autoAction;
+                                                }
+                                            }
                                             _offScreenReloadClickSequence++;
                                         }
                                         else
                                         {
+                                            ReleaseOffScreenAutoReloadKey();
                                             _offScreenReloadClickSequence = -1; // Sequence finished
                                         }
                                     }
+                                }
+                                else
+                                {
+                                    ReleaseOffScreenAutoReloadKey();
                                 }
 
                                 // Manual reload via TRIGGER REDIRECT: EVERY physical trigger pulse
@@ -1930,6 +1959,7 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                             else
                             {
                                 // EN/FR: [V55u] Redirect not active (reload disabled or no first aim yet): reset the edge tracker
+                                ReleaseOffScreenAutoReloadKey();
                                 _osTriggerReloadWasActive = false;
                             }
                         }
@@ -1957,8 +1987,9 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                         {
                             _hasAimedAtScreenOnce = true;
                             _offScreenReloadPerformed = false; // [V55u] Reset AUTO reload authorization for next off-screen session
-                            if (_offScreenReloadClickSequence != 0)
+                            if (_offScreenReloadClickSequence != 0 || _offScreenAutoHeldKey != System.Windows.Forms.Keys.None)
                             {
+                                ReleaseOffScreenAutoReloadKey();
                                 _offScreenReloadClickSequence = 0;
                             }
                         }
@@ -2447,6 +2478,10 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             if (pressed == lastPressed)
                 return;
 
+            // EN/FR: Do not let a physical button release cut short an active AUTO off-screen reload key hold.
+            if (!pressed && _offScreenAutoHeldKey != System.Windows.Forms.Keys.None && action != null && action.Key == _offScreenAutoHeldKey)
+                return;
+
             _joy.SendKeyEvent(action.Key, pressed);
         }
 
@@ -2563,6 +2598,39 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             if (_playerMappings.OffScreenAutoOverride == 1) return true;
             if (_playerMappings.OffScreenAutoOverride == 0) return false;
             return Options.Instance.OffScreenReloadAuto;
+        }
+
+        /// <summary>
+        /// EN: Effective action for AUTO off-screen reload: per-profile override (null = follow global),
+        /// then Options.Instance.OffScreenAutoReloadAction, then RightMouse fallback.
+        /// FR: Action effective du rechargement AUTO hors écran : override par profil (null = suivre le global),
+        /// puis Options.Instance.OffScreenAutoReloadAction, puis RightMouse en repli.
+        /// </summary>
+        private ButtonAction ResolveOffScreenAutoReloadAction()
+        {
+            if (_playerMappings != null && _playerMappings.OffScreenAutoReloadActionOverride != null)
+                return _playerMappings.OffScreenAutoReloadActionOverride;
+            if (Options.Instance.OffScreenAutoReloadAction != null)
+                return Options.Instance.OffScreenAutoReloadAction;
+            return new ButtonAction(SpecialAction.RightMouse);
+        }
+
+        /// <summary>
+        /// EN: Release any keyboard key currently held by the AUTO off-screen reload sequence.
+        /// FR: Relâche toute touche clavier maintenue par la séquence de rechargement AUTO hors écran.
+        /// </summary>
+        private void ReleaseOffScreenAutoReloadKey()
+        {
+            if (_offScreenAutoHeldKey != System.Windows.Forms.Keys.None)
+            {
+                if (_joy != null && _joy.IsEnabled)
+                {
+                    _joy.SendKeyEvent(_offScreenAutoHeldKey, false);
+                    _joy.CommitChanges();
+                }
+                _offScreenAutoHeldKey = System.Windows.Forms.Keys.None;
+            }
+            _offScreenAutoActiveAction = null;
         }
 
         /// <summary>

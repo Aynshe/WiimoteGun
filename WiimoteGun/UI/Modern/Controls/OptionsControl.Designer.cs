@@ -93,6 +93,7 @@ namespace WiimoteGun.Controls
             this.optEnableGrenadeGesture = new System.Windows.Forms.CheckBox();
             this.optEnableShakeReload = new System.Windows.Forms.CheckBox();
             this.optOffScreenReloadMode = new System.Windows.Forms.ComboBox();
+            this.btnOsAutoReloadAction = new System.Windows.Forms.Button();
             this.btnOsReloadExcludes = new System.Windows.Forms.Button();
             this.optEnableOffScreenReload = new System.Windows.Forms.CheckBox();
             this.chkReloadRumble = new System.Windows.Forms.CheckBox();
@@ -1142,6 +1143,7 @@ namespace WiimoteGun.Controls
             this.tabGestures.Controls.Add(this.optEnableGrenadeGesture);
             this.tabGestures.Controls.Add(this.optEnableShakeReload);
             this.tabGestures.Controls.Add(this.optOffScreenReloadMode);
+            this.tabGestures.Controls.Add(this.btnOsAutoReloadAction);
             this.tabGestures.Controls.Add(this.btnOsReloadExcludes);
             this.tabGestures.Controls.Add(this.optEnableOffScreenReload);
             this.tabGestures.Controls.Add(this.chkReloadRumble);
@@ -1281,6 +1283,21 @@ namespace WiimoteGun.Controls
             this.optOffScreenReloadMode.Name = "optOffScreenReloadMode";
             this.optOffScreenReloadMode.Size = new System.Drawing.Size(156, 23);
             this.optOffScreenReloadMode.TabIndex = 1;
+            // 
+            // btnOsAutoReloadAction
+            // 
+            this.btnOsAutoReloadAction.BackColor = System.Drawing.Color.DimGray;
+            this.btnOsAutoReloadAction.FlatAppearance.BorderSize = 0;
+            this.btnOsAutoReloadAction.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnOsAutoReloadAction.Font = new System.Drawing.Font("Segoe UI Semibold", 8.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnOsAutoReloadAction.ForeColor = System.Drawing.Color.White;
+            this.btnOsAutoReloadAction.Location = new System.Drawing.Point(206, 20);
+            this.btnOsAutoReloadAction.Name = "btnOsAutoReloadAction";
+            this.btnOsAutoReloadAction.Size = new System.Drawing.Size(134, 25);
+            this.btnOsAutoReloadAction.TabIndex = 29;
+            this.btnOsAutoReloadAction.Text = "Auto: Right Click";
+            this.btnOsAutoReloadAction.UseVisualStyleBackColor = false;
+            this.btnOsAutoReloadAction.Visible = false;
             // 
             // btnOsReloadExcludes
             // 
@@ -2382,6 +2399,7 @@ namespace WiimoteGun.Controls
         private System.Windows.Forms.Label lblDetectionInfo;
         private System.Windows.Forms.CheckBox optEnableOffScreenReload;
         private System.Windows.Forms.ComboBox optOffScreenReloadMode;
+        private System.Windows.Forms.Button btnOsAutoReloadAction;
         private System.Windows.Forms.Button btnOsReloadExcludes;
         private System.Windows.Forms.CheckBox optEnableShakeReload;
 

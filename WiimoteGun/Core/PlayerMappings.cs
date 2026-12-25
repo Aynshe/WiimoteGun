@@ -39,6 +39,16 @@ namespace WiimoteGun
         /// </summary>
         public int OffScreenAutoOverride { get; set; } = -1; // -1=global, 0=Trigger(manual), 1=Auto
 
+        /// <summary>
+        /// EN: Per-profile override for the AUTO off-screen reload action (mouse click/wheel or keyboard key).
+        /// null = follow Options > Gestures global setting (OffScreenAutoReloadAction, default RightMouse).
+        /// Non-null = force this action for this player/profile.
+        /// FR: Override par profil de l'action du rechargement AUTO hors écran (clic/molette souris ou touche clavier).
+        /// null = suivre le réglage global Options > Gestures (OffScreenAutoReloadAction, défaut RightMouse).
+        /// Non-null = forcer cette action pour ce joueur/profil.
+        /// </summary>
+        public ButtonAction OffScreenAutoReloadActionOverride { get; set; } = null;
+
         // ========== [V55y] Reload rumble override (EN/FR: Override vibration rechargement) ==========
 
         /// <summary>
@@ -274,6 +284,9 @@ namespace WiimoteGun
             // [V54] Off-Screen Reload / TC Cover (EN/FR: Rechargement hors-écran / planque TC)
             OffScreenReloadOverride = source.OffScreenReloadOverride;
             OffScreenAutoOverride = source.OffScreenAutoOverride;
+            OffScreenAutoReloadActionOverride = source.OffScreenAutoReloadActionOverride != null
+                ? source.OffScreenAutoReloadActionOverride.Clone()
+                : null;
             TCCoverReload = source.TCCoverReload;
 
             OutputRumbleEnable = source.OutputRumbleEnable;

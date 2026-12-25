@@ -325,13 +325,61 @@ namespace WiimoteGun
                 {
                     target.OffScreenReloadOverride = -1;
                     target.OffScreenAutoOverride = -1;
+                    target.OffScreenAutoReloadActionOverride = null;
                 }
                 else
                 {
                     target.OffScreenReloadOverride = live.OffScreenReloadOverride;
                     target.OffScreenAutoOverride = live.OffScreenAutoOverride;
+                    target.OffScreenAutoReloadActionOverride = live.OffScreenAutoReloadActionOverride != null
+                        ? live.OffScreenAutoReloadActionOverride.Clone()
+                        : null;
                 }
             }, resetToGlobal, "Off-Screen Reload");
+        }
+
+        /// <summary>
+        /// EN: Reset the selected Off-Screen Reload overrides ONLY in the ROOT default.remap
+        /// file on disk (never touches any custom game/emulator profile). Called when the user
+        /// changes a global setting in Options > Gestures.
+        /// FR: Réinitialise les overrides Off-Screen Reload sélectionnés UNIQUEMENT dans le
+        /// fichier default.remap RACINE sur le disque (ne touche jamais aucun profil custom
+        /// jeu/émulateur). Appelé quand l'utilisateur modifie un réglage global dans Options > Gestures.
+        /// </summary>
+        public static void ResetOffScreenReloadOverridesInRootDefault(bool resetReload, bool resetAuto, bool resetAction)
+        {
+            try
+            {
+                if (!resetReload && !resetAuto && !resetAction) return;
+
+                RemapProfile profile = LoadProfile(DEFAULT_PROFILE_NAME);
+                if (profile == null)
+                {
+                    profile = RemapProfile.GetFactoryDefault();
+                    profile.ProfileName = "Default";
+                }
+
+                for (int p = 1; p <= 4; p++)
+                {
+                    PlayerMappings target = p == 1 ? profile.P1Mappings
+                                          : p == 2 ? profile.P2Mappings
+                                          : p == 3 ? profile.P3Mappings
+                                          : profile.P4Mappings;
+                    if (target == null) continue;
+                    if (resetReload) target.OffScreenReloadOverride = -1;
+                    if (resetAuto) target.OffScreenAutoOverride = -1;
+                    if (resetAction) target.OffScreenAutoReloadActionOverride = null;
+                }
+
+                SaveProfile(DEFAULT_PROFILE_NAME, null, profile);
+                SimpleLogger.Instance.Info(string.Format(
+                    "[Off-Screen Reload] Root default.remap overrides reset (reload={0}, auto={1}, action={2})",
+                    resetReload, resetAuto, resetAction));
+            }
+            catch (Exception ex)
+            {
+                SimpleLogger.Instance.Warning("[Off-Screen Reload] ResetOffScreenReloadOverridesInRootDefault failed: " + ex.Message);
+            }
         }
 
         /// <summary>

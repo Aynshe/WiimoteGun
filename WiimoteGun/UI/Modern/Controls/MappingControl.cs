@@ -978,27 +978,92 @@ namespace WiimoteGun.Controls
                 "Auto    = une recharge automatique est envoyée à la sortie de l'écran.");
             panel.Controls.Add(cboOsAuto);
 
-            // ==== [V62-Output] per-player output rumble override (opens a MODAL) ====
-            // (EN/FR: override par joueur des vibrations pilotées par outputs - ouvre une modale)
-            _btnOutputPanel = new Button
+            // Custom AUTO Off-Screen Reload input button (visible ONLY when Auto is selected)
+            // (EN/FR: Bouton d'input personnalisé pour Auto Off-Screen Reload — visible UNIQUEMENT si Auto est sélectionné)
+            Button btnOsAutoAction = new Button
             {
-                Text = "Rumble Output",
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 8.5F),
+                Font = new Font("Segoe UI", 8.0F),
                 Location = new Point(startX + 232, tcY - 1),
-                Size = new Size(110, 22),
+                Size = new Size(233, 22),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(70, 70, 72),
-                UseVisualStyleBackColor = false
+                BackColor = Color.FromArgb(60, 60, 65),
+                UseVisualStyleBackColor = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoEllipsis = true,
+                Visible = (cboOsAuto.SelectedIndex == 1),
+                Enabled = chkOsReload.Checked
             };
-            _btnOutputPanel.FlatAppearance.BorderSize = 0;
-            _btnOutputPanel.Click += (s, e) => OpenOutputProfileDialog();
-            ttOs.SetToolTip(_btnOutputPanel,
-                "Per-player output-driven rumble: enable it and set the fire & damage\r\n" +
-                "force for this profile/player (modal).\r\n" +
-                "FR : vibrations pilotées par outputs pour ce profil/joueur : activation\r\n" +
-                "et réglage de la force tir/dégâts (modale).");
-            panel.Controls.Add(_btnOutputPanel);
+            btnOsAutoAction.FlatAppearance.BorderSize = 0;
+
+            Action updateOsAutoActionBtn = () =>
+            {
+                bool isAuto = cboOsAuto.SelectedIndex == 1;
+                btnOsAutoAction.Visible = isAuto;
+                btnOsAutoAction.Enabled = chkOsReload.Checked;
+                if (osMappings != null && osMappings.OffScreenAutoReloadActionOverride != null)
+                {
+                    btnOsAutoAction.Text = "Auto: " + osMappings.OffScreenAutoReloadActionOverride.ToShortString();
+                }
+                else
+                {
+                    ButtonAction globalAction = Options.Instance.OffScreenAutoReloadAction ?? new ButtonAction(SpecialAction.RightMouse);
+                    btnOsAutoAction.Text = "Auto: Default (" + globalAction.ToShortString() + ")";
+                }
+            };
+            updateOsAutoActionBtn();
+
+            btnOsAutoAction.Click += (s, e) =>
+            {
+                if (osMappings == null) return;
+                var menu = new ContextMenuStrip();
+                Action<ButtonAction> setOverride = (chosen) =>
+                {
+                    osMappings.OffScreenAutoReloadActionOverride = chosen != null ? chosen.Clone() : null;
+                    updateOsAutoActionBtn();
+                    Options.Instance.Save();
+                    RemapProfileManager.PersistOffScreenReloadOverrides(false);
+                };
+
+                menu.Items.Add("Default (Global)", null, (ms, me) => setOverride(null));
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("None", null, (ms, me) => setOverride(new ButtonAction()));
+                menu.Items.Add("Mouse Left Click", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.LeftMouse)));
+                menu.Items.Add("Mouse Right Click", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.RightMouse)));
+                menu.Items.Add("Mouse Middle Click", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.MiddleMouse)));
+                menu.Items.Add("Mouse Wheel Up", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.MouseWheelUp)));
+                menu.Items.Add("Mouse Wheel Down", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.MouseWheelDown)));
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Keyboard Key...", null, (ms, me) =>
+                {
+                    using (var keyDialog = new KeySelectorDialog())
+                    {
+                        if (keyDialog.ShowDialog(this.FindForm()) == DialogResult.OK && keyDialog.SelectedKey != Keys.None)
+                        {
+                            setOverride(new ButtonAction(keyDialog.SelectedKey));
+                        }
+                    }
+                });
+
+                menu.Closed += (ms, me) =>
+                {
+                    try { this.BeginInvoke((Action)(() => menu.Dispose())); }
+                    catch { menu.Dispose(); }
+                };
+                menu.Show(btnOsAutoAction, new Point(0, btnOsAutoAction.Height));
+            };
+
+            cboOsAuto.SelectedIndexChanged += (s, e) => updateOsAutoActionBtn();
+            chkOsReload.CheckedChanged += (s, e) => updateOsAutoActionBtn();
+
+            ttOs.SetToolTip(btnOsAutoAction,
+                "Input sent automatically when going off-screen in Auto mode for this player/profile.\r\n" +
+                "Only shown when Auto is selected (Trigger redirects the fire button to right-click).\r\n" +
+                "Default (Global) follows Options > Gestures.\r\n" +
+                "FR : Input envoyé automatiquement à la sortie de l'écran en mode Auto pour ce joueur/profil.\r\n" +
+                "Affiché uniquement en mode Auto (Trigger reste manuel).\r\n" +
+                "Default (Global) suit Options > Gestures.");
+            panel.Controls.Add(btnOsAutoAction);
             tcY += 26;
 
             // [V55y] Reload Rumble override (per-profile override of the global option)
@@ -1083,6 +1148,28 @@ namespace WiimoteGun.Controls
                 "FR : Style de vibration pour ce profil : Default = suivre Options > Gestures.\r\n" +
                 "Custom = le motif de tics défini dans Options > Gestures (Ticks / ON / OFF).");
             panel.Controls.Add(cboRrStyle);
+
+            // ==== [V62-Output] per-player output rumble override (opens a MODAL) ====
+            // (EN/FR: override par joueur des vibrations pilotées par outputs - ouvre une modale)
+            _btnOutputPanel = new Button
+            {
+                Text = "Rumble Output",
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5F),
+                Location = new Point(startX + 232, tcY - 1),
+                Size = new Size(110, 22),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(70, 70, 72),
+                UseVisualStyleBackColor = false
+            };
+            _btnOutputPanel.FlatAppearance.BorderSize = 0;
+            _btnOutputPanel.Click += (s, e) => OpenOutputProfileDialog();
+            ttOs.SetToolTip(_btnOutputPanel,
+                "Per-player output-driven rumble: enable it and set the fire & damage\r\n" +
+                "force for this profile/player (modal).\r\n" +
+                "FR : vibrations pilotées par outputs pour ce profil/joueur : activation\r\n" +
+                "et réglage de la force tir/dégâts (modale).");
+            panel.Controls.Add(_btnOutputPanel);
             tcY += 26;
 
             // [V55y] Reload rumble INTENSITY combo (EN/FR: Combo intensité de vibration recharge)

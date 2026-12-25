@@ -59,6 +59,8 @@ namespace WiimoteGun.Controls
                 optEnableOffScreenReload.CheckedChanged += OptEnableOffScreenReload_CheckedChanged;
             if (optOffScreenReloadMode != null)
                 optOffScreenReloadMode.SelectedIndexChanged += OptOffScreenReloadMode_SelectedIndexChanged;
+            if (btnOsAutoReloadAction != null)
+                btnOsAutoReloadAction.Click += BtnOsAutoReloadAction_Click;
 
             // [V61-FIX-5] EN: Any GLOBAL reload-rumble change (enable / intensity / style)
             //     re-applies the global to ALL players: their per-player overrides (set
@@ -289,6 +291,15 @@ namespace WiimoteGun.Controls
                 "- Auto : UNE recharge automatique (clic droit) est envoyée dès qu'on vise HORS écran,\r\n" +
                 "  et la gâchette ne fait alors RIEN hors écran (réarmé en visant de nouveau l'écran).\r\n" +
                 "Nécessite « Off-Screen Reload » activé. Chaque profil peut le surcharger par joueur.");
+            if (btnOsAutoReloadAction != null)
+                _toolTips.SetToolTip(btnOsAutoReloadAction,
+                    "AUTO OFF-SCREEN RELOAD INPUT (global):\r\n" +
+                    "Choose the mouse click/wheel or keyboard key sent when aiming off-screen in Auto mode.\r\n" +
+                    "Default: Right Click. Changing it here resets root default.remap only (custom profiles stay untouched).\r\n" +
+                    "\r\n" +
+                    "INPUT DU RECHARGEMENT AUTO HORS ÉCRAN (global) :\r\n" +
+                    "Choisir le clic/molette souris ou la touche clavier envoyée hors écran en mode Auto.\r\n" +
+                    "Défaut : Clic droit. Modifier ici met à jour uniquement default.remap racine (les profils custom ne sont jamais écrasés).");
 
             // [V61-FIX-6] EN: Manage the AUTO off-screen reload FOREGROUND exclusions.
             //     The auto reload is suppressed while a CHECKED executable is the
@@ -991,6 +1002,7 @@ namespace WiimoteGun.Controls
                     optOffScreenReloadMode.Items.AddRange(new object[] { "Trigger (fire off-screen)", "Auto (on off-screen)" });
                 if (optOffScreenReloadMode != null)
                     optOffScreenReloadMode.SelectedIndex = Options.Instance.OffScreenReloadAuto ? 1 : 0;
+                UpdateOsAutoReloadActionButton();
                 optEnableShakeReload.Checked = Options.Instance.EnableShakeReload;
 
                 // [V55y] Reload rumble (EN/FR: Vibration rechargement)
@@ -1729,8 +1741,9 @@ namespace WiimoteGun.Controls
         /// </summary>
         private void OptEnableOffScreenReload_CheckedChanged(object sender, EventArgs e)
         {
+            UpdateOsAutoReloadActionButton();
             if (_isLoadingOptions) return; // EN/FR: never reset on the programmatic load
-            ResetOffScreenReloadOverrides(resetReload: true, resetAuto: true);
+            ResetOffScreenReloadOverrides(resetReload: true, resetAuto: true, resetAction: false);
         }
 
         /// <summary>
@@ -1743,55 +1756,94 @@ namespace WiimoteGun.Controls
         /// </summary>
         private void OptOffScreenReloadMode_SelectedIndexChanged(object sender, EventArgs e)
         {
+            UpdateOsAutoReloadActionButton();
             if (_isLoadingOptions) return;
-            ResetOffScreenReloadOverrides(resetReload: false, resetAuto: true);
+            ResetOffScreenReloadOverrides(resetReload: false, resetAuto: true, resetAction: false);
+        }
+
+        private void UpdateOsAutoReloadActionButton()
+        {
+            if (btnOsAutoReloadAction == null) return;
+            bool isAuto = optOffScreenReloadMode != null && optOffScreenReloadMode.SelectedIndex == 1;
+            btnOsAutoReloadAction.Visible = isAuto;
+            btnOsAutoReloadAction.Enabled = optEnableOffScreenReload != null && optEnableOffScreenReload.Checked;
+            ButtonAction action = Options.Instance.OffScreenAutoReloadAction ?? new ButtonAction(SpecialAction.RightMouse);
+            btnOsAutoReloadAction.Text = "Auto: " + action.ToShortString();
+        }
+
+        private void BtnOsAutoReloadAction_Click(object sender, EventArgs e)
+        {
+            var menu = new ContextMenuStrip();
+            Action<ButtonAction> applyAction = (chosen) =>
+            {
+                if (chosen == null) return;
+                Options.Instance.OffScreenAutoReloadAction = chosen.Clone();
+                Options.Instance.Save();
+                UpdateOsAutoReloadActionButton();
+                ResetOffScreenReloadOverrides(resetReload: false, resetAuto: false, resetAction: true);
+                SimpleLogger.Instance.Info("[Off-Screen Reload] Global Auto Off-Screen Reload action set to: " + chosen.ToShortString());
+            };
+
+            menu.Items.Add("Mouse Right Click", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.RightMouse)));
+            menu.Items.Add("Mouse Left Click", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.LeftMouse)));
+            menu.Items.Add("Mouse Middle Click", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.MiddleMouse)));
+            menu.Items.Add("Mouse Wheel Up", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.MouseWheelUp)));
+            menu.Items.Add("Mouse Wheel Down", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.MouseWheelDown)));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Keyboard Key...", null, (s, ev) =>
+            {
+                using (var keyDialog = new KeySelectorDialog())
+                {
+                    if (keyDialog.ShowDialog(this.FindForm()) == DialogResult.OK && keyDialog.SelectedKey != Keys.None)
+                    {
+                        applyAction(new ButtonAction(keyDialog.SelectedKey));
+                    }
+                }
+            });
+            menu.Items.Add("None", null, (s, ev) => applyAction(new ButtonAction()));
+
+            menu.Closed += (s, ev) =>
+            {
+                try { this.BeginInvoke((Action)(() => menu.Dispose())); }
+                catch { menu.Dispose(); }
+            };
+            menu.Show(btnOsAutoReloadAction, new Point(0, btnOsAutoReloadAction.Height));
         }
 
         /// <summary>
-        /// EN: [V61-FIX-2] Reset the per-player Off-Screen Reload overrides to "follow
-        /// global" (-1) for all 4 players. Called when the global option changes in
-        /// Options > Gestures; persisted on the next Apply (Options.Save).
-        /// FR: [V61-FIX-2] Remet les overrides par joueur du Off-Screen Reload à « suivre
-        /// le global » (-1) pour les 4 joueurs. Appelé quand l'option globale change dans
-        /// Options > Gestures ; persisté au prochain Apply (Options.Save).
+        /// EN: [V61-FIX-2] Reset the per-player Off-Screen Reload overrides in root default.remap
+        /// ONLY (never touches any custom game/emulator profile, in memory or on disk).
+        /// FR: [V61-FIX-2] Remet les overrides par joueur du Off-Screen Reload dans default.remap
+        /// RACINE UNIQUEMENT (ne touche jamais aucun profil custom jeu/émulateur, en mémoire ni sur disque).
         /// </summary>
-        private void ResetOffScreenReloadOverrides(bool resetReload, bool resetAuto)
+        private void ResetOffScreenReloadOverrides(bool resetReload, bool resetAuto, bool resetAction)
         {
-            // [V61-OS-RELOAD-2] EN/FR: A GLOBAL Gestures change only BULK-resets the per-player
-            //     overrides of the ROOT default.remap (convenience reset). A per-GAME profile is
-            //     INDEPENDENT: changing the global must NOT wipe its per-player overrides - they
-            //     keep overriding the global and survive (the whole point of a per-game profile).
-            //     Only the default.remap is reset here, so the user can reset every player at
-            //     once instead of editing each one, exactly as before.
             try
             {
                 string active = Program.GetActiveRemapProfile();
-                bool rootDefault = string.IsNullOrEmpty(active) ||
-                    System.IO.Path.GetFileName(active.Replace('\\', '/')).Equals("default.remap", StringComparison.OrdinalIgnoreCase);
-                if (!rootDefault)
+                bool isRootDefault = string.IsNullOrEmpty(active) ||
+                    GameProfileMappingManager.IsRootDefaultProfilePath(active);
+
+                if (isRootDefault)
                 {
-                    SimpleLogger.Instance.Info($"[V61-OS-RELOAD-2] Global Gestures change ignored while per-game profile '{active}' is active (only the root default.remap is bulk-reset; per-game profiles are independent).");
-                    return;
+                    for (int p = 1; p <= 4; p++)
+                    {
+                        var pm = Options.Instance.GetMappingsForPlayer(p);
+                        if (pm == null) continue;
+                        if (resetReload) pm.OffScreenReloadOverride = -1;
+                        if (resetAuto) pm.OffScreenAutoOverride = -1;
+                        if (resetAction) pm.OffScreenAutoReloadActionOverride = null;
+                    }
+                }
+                else
+                {
+                    SimpleLogger.Instance.Info($"[V61-OS-RELOAD-2] Global Gestures change applied to root default.remap only; active custom profile '{active}' kept untouched.");
                 }
 
-                for (int p = 1; p <= 4; p++)
-                {
-                    var pm = Options.Instance.GetMappingsForPlayer(p);
-                    if (pm == null) continue;
-                    if (resetReload) pm.OffScreenReloadOverride = -1;
-                    if (resetAuto) pm.OffScreenAutoOverride = -1;
-                }
+                // Persist reset ONLY into root default.remap on disk (custom profiles are never overwritten).
+                RemapProfileManager.ResetOffScreenReloadOverridesInRootDefault(resetReload, resetAuto, resetAction);
 
-                // [V61-FIX-4] EN: Also persist the reset into the ACTIVE profile FILE.
-                //     Without this, the next profile reload (auto default.remap load on
-                //     Wiimote connect, tile load, game-start reload) would re-apply the
-                //     old per-player values and defeat the global change.
-                //     FR: Persister aussi le reset dans le FICHIER du profil ACTIF. Sans
-                //     ça, le prochain rechargement de profil réappliquerait les anciennes
-                //     valeurs par joueur et annulerait le changement global.
-                RemapProfileManager.PersistOffScreenReloadOverrides(true);
-
-                SimpleLogger.Instance.Info("[V61-FIX-2] Global Off-Screen Reload changed - per-player overrides reset to follow global (reload:" + resetReload + ", auto:" + resetAuto + ").");
+                SimpleLogger.Instance.Info("[V61-FIX-2] Global Off-Screen Reload changed - root default.remap overrides reset (reload:" + resetReload + ", auto:" + resetAuto + ", action:" + resetAction + ").");
             }
             catch (Exception ex)
             {

@@ -4,6 +4,12 @@ All notable changes to Wiimote4Guns will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [3.1.10.0] - 2026-12-25
+
+- **Configurable Auto Off-Screen Reload input**: the action sent by **Auto** off-screen reload is no longer hardcoded to right-click. You can now map any mouse click (`Left Click`, `Right Click`, `Middle Click`), mouse wheel notch (`Wheel Up`, `Wheel Down`), keyboard key, or `None` (default remains `Right Click`). The new button appears only when **Auto** is selected (hidden in **Trigger** mode, whose manual `fire off-screen -> right-click` behavior is unchanged).
+- **Per-profile & global priority**: available both in **Options > Gestures** (updates root `default.remap` only) and in **Button Mapping** (per player/profile, with `Default (Global)` option). Changing **Options > Gestures** never overwrites custom game/emulator profiles, while editing **Button Mapping** applies only to the active profile (`default.remap` takes precedence over **Options > Gestures** when edited).
+- **Keyboard hold & cleanup**: mapped keyboard keys are held cleanly for 3 frames and guaranteed to be released when the sequence ends, when returning on-screen, when disabling the option, or when switching to **Trigger** / **TC Cover** mode.
+
 ## [3.1.9.0] - 2026-12-08
 
 - **Command line close**: `WiimoteGun.exe close` (also `-close` / `/close`) now requests a graceful shutdown of the running instance instead of doing nothing. The instance runs its normal cleanup and unregister path, so the service crash watchdog does **not** restart WiimoteGun. This is the recommended command-line way to stop the app from a script.

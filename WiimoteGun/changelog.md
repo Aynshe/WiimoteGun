@@ -1,5 +1,17 @@
 Wiimote4Guns Changelog
 
+## v3.1.10.0
+
+### [EN] Auto Off-Screen Reload
+- **Configurable Auto Off-Screen Reload input**: the action sent by **Auto** off-screen reload is no longer hardcoded to right-click. You can now map any mouse click (`Left Click`, `Right Click`, `Middle Click`), mouse wheel notch (`Wheel Up`, `Wheel Down`), keyboard key, or `None` (default remains `Right Click`). The new button appears only when **Auto** is selected (hidden in **Trigger** mode, whose manual `fire off-screen -> right-click` behavior is unchanged).
+- **Per-profile & global priority**: available both in **Options > Gestures** (updates root `default.remap` only) and in **Button Mapping** (per player/profile, with `Default (Global)` option). Changing **Options > Gestures** never overwrites custom game/emulator profiles, while editing **Button Mapping** applies only to the active profile (`default.remap` takes precedence over **Options > Gestures** when edited).
+- **Keyboard hold & cleanup**: mapped keyboard keys are held cleanly for 3 frames and guaranteed to be released when the sequence ends, when returning on-screen, when disabling the option, or when switching to **Trigger** / **TC Cover** mode.
+
+### [FR] Auto Off-Screen Reload
+- **Input configurable pour Auto Off-Screen Reload** : l'action envoyée par le rechargement hors écran en mode **Auto** n'est plus codée en dur sur le clic droit. Vous pouvez désormais associer un clic souris (`Left Click`, `Right Click`, `Middle Click`), un cran de molette (`Wheel Up`, `Wheel Down`), une touche clavier ou `None` (le défaut reste `Right Click`). Le nouveau bouton apparaît uniquement lorsque **Auto** est sélectionné (masqué en mode **Trigger**, dont le comportement manuel reste inchangé).
+- **Priorité globale et par profil** : disponible dans **Options > Gestures** (met à jour uniquement `default.remap` racine) et dans **Button Mapping** (par joueur/profil, avec l'option `Default (Global)`). Modifier **Options > Gestures** n'écrase jamais les profils custom jeu/émulateur, tandis qu'une modification dans **Button Mapping** s'applique uniquement au profil actif (`default.remap` prend alors la main sur **Options > Gestures**).
+- **Maintien et relâchement clavier** : les touches clavier mappées sont maintenues proprement pendant 3 frames et systématiquement relâchées en fin de séquence, au retour à l'écran, à la désactivation de l'option ou lors du passage en mode **Trigger** / **TC Cover**.
+
 ## v3.1.9.0
 
 ### [EN] Various

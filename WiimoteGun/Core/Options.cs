@@ -64,6 +64,27 @@ namespace WiimoteGun
         }
 
         /// <summary>
+        /// Compact human-readable label for buttons and status badges.
+        /// (EN/FR: Libellé court lisible pour les boutons et badges UI.)
+        /// </summary>
+        public string ToShortString()
+        {
+            switch (Special)
+            {
+                case SpecialAction.LeftMouse: return "Left Click";
+                case SpecialAction.RightMouse: return "Right Click";
+                case SpecialAction.MiddleMouse: return "Middle Click";
+                case SpecialAction.MouseWheelUp: return "Wheel Up";
+                case SpecialAction.MouseWheelDown: return "Wheel Down";
+            }
+
+            if (Key != Keys.None)
+                return GetAzertyKeyName(Key);
+
+            return "None";
+        }
+
+        /// <summary>
         /// Get AZERTY-friendly display name for a key
         /// (EN/FR: Obtenir nom d'affichage AZERTY pour une touche)
         /// </summary>
@@ -304,6 +325,7 @@ namespace WiimoteGun
                 // Gesture defaults (EN/FR: Valeurs par défaut pour les gestes)
                 EnableOffScreenReload = false;
                 OffScreenReloadAuto = false;
+                OffScreenAutoReloadAction = new ButtonAction(SpecialAction.RightMouse);
                 EnableDevGestures = false; // Hidden: Must be manually enabled in XML (EN/FR: Caché : Doit être activé manuellement)
                 EnableShakeReload = false;
                 ShakeSensitivity = 2; // 0=Very Low, 1=Low, 2=Medium, 3=High (EN/FR: 2=Moyen)
@@ -626,6 +648,9 @@ namespace WiimoteGun
                         //     exclusions (defaults when absent, dedupe the duplicates
                         //     accumulated by the pre-3.1.6.1 XmlSerializer append bug).
                         NormalizeOffScreenAutoExcludes(options);
+
+                        if (options.OffScreenAutoReloadAction == null)
+                            options.OffScreenAutoReloadAction = new ButtonAction(SpecialAction.RightMouse);
 
                         return options;
                     }
@@ -1757,6 +1782,14 @@ namespace WiimoteGun
 
         [DefaultValue(false)]
         public bool OffScreenReloadAuto { get; set; }
+
+        /// <summary>
+        /// EN: Global input action sent by AUTO off-screen reload (default: RightMouse).
+        /// Can be overridden per player/profile via PlayerMappings.OffScreenAutoReloadActionOverride.
+        /// FR: Action globale envoyée par le rechargement AUTO hors écran (défaut : RightMouse).
+        /// Surchargeable par joueur/profil via PlayerMappings.OffScreenAutoReloadActionOverride.
+        /// </summary>
+        public ButtonAction OffScreenAutoReloadAction { get; set; }
 
         // [V61-FIX-6] AUTO off-screen reload: executables excluded from the trigger
         // (checked against the FOREGROUND process at the off-screen transition).
