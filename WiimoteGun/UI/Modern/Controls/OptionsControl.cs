@@ -72,11 +72,17 @@ namespace WiimoteGun.Controls
             //     (suivre le global) et sont persistés. Câblé après le chargement
             //     initial ; le handler se protège par _isLoadingOptions.
             if (chkReloadRumble != null)
-                chkReloadRumble.CheckedChanged += (s, e) => ResetReloadRumbleOverrides();
+                chkReloadRumble.CheckedChanged += (s, e) =>
+                {
+                    UpdateReloadRumbleActionButton();
+                    ResetReloadRumbleOverrides(resetRumble: true, resetIntensity: false, resetStyle: false, resetTriggerAction: false);
+                };
             if (trkReloadRumbleIntensity != null)
-                trkReloadRumbleIntensity.ValueChanged += (s, e) => ResetReloadRumbleOverrides();
+                trkReloadRumbleIntensity.ValueChanged += (s, e) => ResetReloadRumbleOverrides(resetRumble: false, resetIntensity: true, resetStyle: false, resetTriggerAction: false);
             if (cboReloadRumbleStyle != null)
-                cboReloadRumbleStyle.SelectedIndexChanged += (s, e) => ResetReloadRumbleOverrides();
+                cboReloadRumbleStyle.SelectedIndexChanged += (s, e) => ResetReloadRumbleOverrides(resetRumble: false, resetIntensity: false, resetStyle: true, resetTriggerAction: false);
+            if (btnReloadRumbleAction != null)
+                btnReloadRumbleAction.Click += BtnReloadRumbleAction_Click;
 
             // [V57d] EN: Tooltip for the input mode dropdown (General tab)
             //     FR: Bulle d'aide pour le mode d'input (onglet Général)
@@ -293,13 +299,24 @@ namespace WiimoteGun.Controls
                 "Nécessite « Off-Screen Reload » activé. Chaque profil peut le surcharger par joueur.");
             if (btnOsAutoReloadAction != null)
                 _toolTips.SetToolTip(btnOsAutoReloadAction,
-                    "AUTO OFF-SCREEN RELOAD INPUT (global):\r\n" +
-                    "Choose the mouse click/wheel or keyboard key sent when aiming off-screen in Auto mode.\r\n" +
+                    "OFF-SCREEN RELOAD INPUT (global, Trigger & Auto):\r\n" +
+                    "Choose the mouse click/wheel or keyboard key sent when reloading off-screen (Trigger or Auto mode).\r\n" +
                     "Default: Right Click. Changing it here resets root default.remap only (custom profiles stay untouched).\r\n" +
                     "\r\n" +
-                    "INPUT DU RECHARGEMENT AUTO HORS ÉCRAN (global) :\r\n" +
-                    "Choisir le clic/molette souris ou la touche clavier envoyée hors écran en mode Auto.\r\n" +
+                    "INPUT DU RECHARGEMENT HORS ÉCRAN (global, Trigger & Auto) :\r\n" +
+                    "Choisir le clic/molette souris ou la touche clavier envoyée hors écran (mode Trigger ou Auto).\r\n" +
                     "Défaut : Clic droit. Modifier ici met à jour uniquement default.remap racine (les profils custom ne sont jamais écrasés).");
+            if (btnReloadRumbleAction != null)
+                _toolTips.SetToolTip(btnReloadRumbleAction,
+                    "RELOAD RUMBLE TRIGGER INPUT (global):\r\n" +
+                    "Physical input action that triggers reload rumble (default: Right Click).\r\n" +
+                    "If you map another input here, Right Click (Button A) no longer triggers the rumble.\r\n" +
+                    "Changing it here resets root default.remap only (custom profiles stay untouched).\r\n" +
+                    "\r\n" +
+                    "INPUT DÉCLENCHEUR DE LA VIBRATION RECHARGE (global) :\r\n" +
+                    "Action physique qui déclenche la vibration de rechargement (défaut : Clic droit).\r\n" +
+                    "Si un autre input est choisi, le Clic droit (Bouton A) ne déclenche plus la vibration.\r\n" +
+                    "Modifier ici met à jour uniquement default.remap racine (les profils custom ne sont jamais écrasés).");
 
             // [V61-FIX-6] EN: Manage the AUTO off-screen reload FOREGROUND exclusions.
             //     The auto reload is suppressed while a CHECKED executable is the
@@ -1007,6 +1024,7 @@ namespace WiimoteGun.Controls
 
                 // [V55y] Reload rumble (EN/FR: Vibration rechargement)
                 chkReloadRumble.Checked = Options.Instance.ReloadRumbleEnabled;
+                UpdateReloadRumbleActionButton();
                 trkReloadRumbleIntensity.Value = Math.Min(Math.Max(Options.Instance.ReloadRumbleIntensity, trkReloadRumbleIntensity.Minimum), trkReloadRumbleIntensity.Maximum);
                 if (cboReloadRumbleStyle.Items.Count == 0)
                 {
@@ -1703,30 +1721,88 @@ namespace WiimoteGun.Controls
         ///     joueurs — les overrides par joueur (page mapping) repassent à -1 dans
         ///     Options ET dans le fichier du profil actif.
         /// </summary>
-        private void ResetReloadRumbleOverrides()
+        private void ResetReloadRumbleOverrides(bool resetRumble, bool resetIntensity, bool resetStyle, bool resetTriggerAction)
         {
             if (_isLoadingOptions) return; // EN/FR: never reset on the programmatic load
             try
             {
-                for (int p = 1; p <= 4; p++)
+                string active = Program.GetActiveRemapProfile();
+                bool isRootDefault = string.IsNullOrEmpty(active) ||
+                    GameProfileMappingManager.IsRootDefaultProfilePath(active);
+
+                if (isRootDefault)
                 {
-                    var pm = Options.Instance.GetMappingsForPlayer(p);
-                    if (pm == null) continue;
-                    pm.ReloadRumbleOverride = -1;
-                    pm.ReloadRumbleIntensityOverride = -1;
-                    pm.ReloadRumbleStyleOverride = -1;
+                    for (int p = 1; p <= 4; p++)
+                    {
+                        var pm = Options.Instance.GetMappingsForPlayer(p);
+                        if (pm == null) continue;
+                        if (resetRumble) pm.ReloadRumbleOverride = -1;
+                        if (resetIntensity) pm.ReloadRumbleIntensityOverride = -1;
+                        if (resetStyle) pm.ReloadRumbleStyleOverride = -1;
+                        if (resetTriggerAction) pm.ReloadRumbleTriggerActionOverride = null;
+                    }
+                }
+                else
+                {
+                    SimpleLogger.Instance.Info($"[Reload Rumble] Global Gestures change applied to root default.remap only; active custom profile '{active}' kept untouched.");
                 }
 
-                // EN/FR: persist the reset into the ACTIVE profile file so the next
-                //     profile reload does not resurrect the old per-player values.
-                RemapProfileManager.PersistReloadRumbleOverrides(true);
+                // EN/FR: persist reset ONLY into root default.remap on disk (custom profiles are never overwritten).
+                RemapProfileManager.ResetReloadRumbleOverridesInRootDefault(resetRumble, resetIntensity, resetStyle, resetTriggerAction);
 
-                SimpleLogger.Instance.Info("[V61-FIX-5] Global reload rumble changed - per-player rumble overrides reset to follow global.");
+                SimpleLogger.Instance.Info($"[V61-FIX-5] Global reload rumble changed - root default.remap overrides reset (rumble:{resetRumble}, intensity:{resetIntensity}, style:{resetStyle}, trigger:{resetTriggerAction}).");
             }
             catch (Exception ex)
             {
                 SimpleLogger.Instance.Warning("[V61-FIX-5] ResetReloadRumbleOverrides failed: " + ex.Message);
             }
+        }
+
+        private void UpdateReloadRumbleActionButton()
+        {
+            if (btnReloadRumbleAction == null) return;
+            btnReloadRumbleAction.Enabled = chkReloadRumble != null && chkReloadRumble.Checked;
+            ButtonAction action = Options.Instance.ReloadRumbleTriggerAction ?? new ButtonAction(SpecialAction.RightMouse);
+            btnReloadRumbleAction.Text = "Rumble: " + action.ToShortString();
+        }
+
+        private void BtnReloadRumbleAction_Click(object sender, EventArgs e)
+        {
+            var menu = new ContextMenuStrip();
+            Action<ButtonAction> applyAction = (chosen) =>
+            {
+                if (chosen == null) return;
+                Options.Instance.ReloadRumbleTriggerAction = chosen.Clone();
+                Options.Instance.Save();
+                UpdateReloadRumbleActionButton();
+                ResetReloadRumbleOverrides(resetRumble: false, resetIntensity: false, resetStyle: false, resetTriggerAction: true);
+                SimpleLogger.Instance.Info("[Reload Rumble] Global trigger action set to: " + chosen.ToShortString());
+            };
+
+            menu.Items.Add("Mouse Right Click", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.RightMouse)));
+            menu.Items.Add("Mouse Left Click", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.LeftMouse)));
+            menu.Items.Add("Mouse Middle Click", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.MiddleMouse)));
+            menu.Items.Add("Mouse Wheel Up", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.MouseWheelUp)));
+            menu.Items.Add("Mouse Wheel Down", null, (s, ev) => applyAction(new ButtonAction(SpecialAction.MouseWheelDown)));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Keyboard Key...", null, (s, ev) =>
+            {
+                using (var keyDialog = new KeySelectorDialog())
+                {
+                    if (keyDialog.ShowDialog(this.FindForm()) == DialogResult.OK && keyDialog.SelectedKey != Keys.None)
+                    {
+                        applyAction(new ButtonAction(keyDialog.SelectedKey));
+                    }
+                }
+            });
+            menu.Items.Add("None", null, (s, ev) => applyAction(new ButtonAction()));
+
+            menu.Closed += (s, ev) =>
+            {
+                try { this.BeginInvoke((Action)(() => menu.Dispose())); }
+                catch { menu.Dispose(); }
+            };
+            menu.Show(btnReloadRumbleAction, new Point(0, btnReloadRumbleAction.Height));
         }
 
         /// <summary>
@@ -1764,11 +1840,10 @@ namespace WiimoteGun.Controls
         private void UpdateOsAutoReloadActionButton()
         {
             if (btnOsAutoReloadAction == null) return;
-            bool isAuto = optOffScreenReloadMode != null && optOffScreenReloadMode.SelectedIndex == 1;
-            btnOsAutoReloadAction.Visible = isAuto;
+            btnOsAutoReloadAction.Visible = true;
             btnOsAutoReloadAction.Enabled = optEnableOffScreenReload != null && optEnableOffScreenReload.Checked;
             ButtonAction action = Options.Instance.OffScreenAutoReloadAction ?? new ButtonAction(SpecialAction.RightMouse);
-            btnOsAutoReloadAction.Text = "Auto: " + action.ToShortString();
+            btnOsAutoReloadAction.Text = "Reload: " + action.ToShortString();
         }
 
         private void BtnOsAutoReloadAction_Click(object sender, EventArgs e)

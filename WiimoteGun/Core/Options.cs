@@ -335,6 +335,7 @@ namespace WiimoteGun
                 ReloadRumbleEnabled = true;   // ON by default (EN/FR: Activée par défaut)
                 ReloadRumbleIntensity = 60;   // 0-100
                 ReloadRumbleStyle = 0;        // 0=Ratchet, 1=Short, 2=Long, 3=Custom
+                ReloadRumbleTriggerAction = new ButtonAction(SpecialAction.RightMouse);
 
                 // [V55z] Custom style defaults (EN/FR: Valeurs par défaut du style personnalisé)
                 ReloadRumbleCustomTicks = 4;      // 1-10 tics
@@ -651,6 +652,8 @@ namespace WiimoteGun
 
                         if (options.OffScreenAutoReloadAction == null)
                             options.OffScreenAutoReloadAction = new ButtonAction(SpecialAction.RightMouse);
+                        if (options.ReloadRumbleTriggerAction == null)
+                            options.ReloadRumbleTriggerAction = new ButtonAction(SpecialAction.RightMouse);
 
                         return options;
                     }
@@ -1833,6 +1836,14 @@ namespace WiimoteGun
         // EN/FR: 0=Ratchet (mechanical), 1=Short (single pulse), 2=Long (continuous), 3=Custom (own tics)
         [DefaultValue(0)]
         public int ReloadRumbleStyle { get; set; }
+
+        /// <summary>
+        /// EN: Global input action that triggers the physical reload rumble (default: RightMouse).
+        /// Can be overridden per player/profile via PlayerMappings.ReloadRumbleTriggerActionOverride.
+        /// FR: Action globale qui déclenche la vibration de rechargement sur appui bouton (défaut : RightMouse).
+        /// Surchargeable par joueur/profil via PlayerMappings.ReloadRumbleTriggerActionOverride.
+        /// </summary>
+        public ButtonAction ReloadRumbleTriggerAction { get; set; }
 
         // [V55z] Custom style parameters (used when ReloadRumbleStyle = 3)
         // (EN/FR: Paramètres du style personnalisé (utilisé quand ReloadRumbleStyle = 3))

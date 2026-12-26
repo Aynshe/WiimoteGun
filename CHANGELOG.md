@@ -4,11 +4,12 @@ All notable changes to Wiimote4Guns will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [3.1.10.0] - 2026-12-25
+## [3.1.10.0] - 2026-12-26
 
-- **Configurable Auto Off-Screen Reload input**: the action sent by **Auto** off-screen reload is no longer hardcoded to right-click. You can now map any mouse click (`Left Click`, `Right Click`, `Middle Click`), mouse wheel notch (`Wheel Up`, `Wheel Down`), keyboard key, or `None` (default remains `Right Click`). The new button appears only when **Auto** is selected (hidden in **Trigger** mode, whose manual `fire off-screen -> right-click` behavior is unchanged).
-- **Per-profile & global priority**: available both in **Options > Gestures** (updates root `default.remap` only) and in **Button Mapping** (per player/profile, with `Default (Global)` option). Changing **Options > Gestures** never overwrites custom game/emulator profiles, while editing **Button Mapping** applies only to the active profile (`default.remap` takes precedence over **Options > Gestures** when edited).
-- **Keyboard hold & cleanup**: mapped keyboard keys are held cleanly for 3 frames and guaranteed to be released when the sequence ends, when returning on-screen, when disabling the option, or when switching to **Trigger** / **TC Cover** mode.
+- **Configurable Off-Screen Reload input (Auto & Trigger)**: the action sent by off-screen reload is no longer hardcoded to right-click in either **Auto** or **Trigger** mode. You can now map any mouse click (`Left Click`, `Right Click`, `Middle Click`), mouse wheel notch (`Wheel Up`, `Wheel Down`), keyboard key, or `None` (default remains `Right Click`). The new `Reload: ...` button is always visible (enabled when **Off-Screen Reload** is checked).
+- **Configurable Reload Rumble trigger input**: reload rumble is no longer hardcoded to `Right Click` (Button A by default). A new `Rumble: ...` button is available in **Options > Gestures** (next to **Reload Rumble**) and in **Button Mapping** (per player/profile, with `Default (Global)` option). If you map another input (mouse click, wheel notch, keyboard key, or `None`), `Right Click` / Button A no longer triggers reload rumble.
+- **Per-profile & global priority**: changing **Options > Gestures** (Off-Screen Reload or Reload Rumble settings) updates root `default.remap` only and never overwrites custom game/emulator profiles, while editing **Button Mapping** applies only to the active profile (`default.remap` takes precedence over **Options > Gestures** when edited).
+- **Keyboard hold & cleanup**: mapped keyboard keys are held cleanly (3 frames in **Auto** mode, mirroring the trigger in **Trigger** mode) and guaranteed to be released when the sequence or press ends, when returning on-screen, when disabling the option, or when switching to **TC Cover** mode.
 
 ## [3.1.9.0] - 2026-12-08
 

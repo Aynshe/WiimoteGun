@@ -1730,13 +1730,16 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                     if (_gestureRightClickFrameCount > 0) { mRight = true; _gestureRightClickFrameCount--; }
                     if (_gestureMiddleClickFrameCount > 0) { mMiddle = true; _gestureMiddleClickFrameCount--; }
 
-                    // [V55y] Capture the PHYSICAL reload button state (right-click mapping +
-                    // shake reload gesture) BEFORE the off-screen block: the edge detection
-                    // below must ignore the reload inputs injected by the off-screen redirect.
-                    // (EN/FR: Capturer l'état du bouton reload PHYSIQUE (mapping clic droit +
-                    // geste shake) AVANT le bloc hors écran : la détection d'arête ci-dessous
-                    // doit ignorer les entrées recharge injectées par la redirection hors écran.)
-                    bool rawReloadButton = mRight;
+                    // [V55y] Capture the PHYSICAL reload button state using the configured
+                    // Reload Rumble trigger action (default: RightMouse, which matches A/C/Shake
+                    // by default). If the user selects another input (e.g. Key: R or MiddleMouse),
+                    // RightMouse/A no longer triggers reload rumble.
+                    // (EN/FR: Capturer l'état du bouton reload PHYSIQUE selon l'action configurée
+                    // pour Reload Rumble (défaut : RightMouse). Si un autre input est choisi,
+                    // le bouton A/RightMouse ne déclenche plus la vibration.)
+                    bool rawReloadButton = IsReloadRumbleTriggerPressed(
+                        ResolveReloadRumbleTriggerAction(), buttons, nunchuk, hasNunchuk,
+                        mLeft, mRight, mMiddle, mWheelUp, mWheelDown);
 
                     // 3. Off-screen Reload Logic (EN/FR: Logique Rechargement Hors-écran)
                     DateTime now = GetNow();
@@ -1942,16 +1945,44 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
                                 // gâchette (appui et maintien pris en charge).)
                                 // [V61-OS-RELOAD] EN/FR: manual trigger→reload redirect is MANUAL ONLY
                                 // - never in AUTO mode (the physical trigger does nothing off-screen then).
-                                if (!autoMode && rawTrigger)
+                                if (!autoMode)
                                 {
-                                    mRight = true;
-                                    if (!_osTriggerReloadWasActive)
+                                    if (rawTrigger)
                                     {
-                                        // Rising edge of a new deliberate reload press: log + rumble
-                                        // (EN/FR: Front montant d'un nouvel appui reload délibéré : log + vibration)
-                                        reloadTriggered = true;
-                                        TriggerReloadRumble(); // [V55y] Configurable reload rumble (EN/FR: Vibration recharge paramétrable)
-                                        SimpleLogger.Instance.Info($"[P{PlayerIndex}] Trigger reload (redirected to mRight)");
+                                        ButtonAction triggerAction = ResolveOffScreenAutoReloadAction();
+                                        if (triggerAction.Special == SpecialAction.LeftMouse)
+                                            mLeft = true;
+                                        else if (triggerAction.Special == SpecialAction.RightMouse)
+                                            mRight = true;
+                                        else if (triggerAction.Special == SpecialAction.MiddleMouse)
+                                            mMiddle = true;
+                                        else if (triggerAction.Special == SpecialAction.MouseWheelUp && !_osTriggerReloadWasActive)
+                                            mWheelUp = true;
+                                        else if (triggerAction.Special == SpecialAction.MouseWheelDown && !_osTriggerReloadWasActive)
+                                            mWheelDown = true;
+                                        else if (triggerAction.Special == SpecialAction.None && triggerAction.Key != System.Windows.Forms.Keys.None)
+                                        {
+                                            if (_joy != null && _joy.IsEnabled && _offScreenAutoHeldKey != triggerAction.Key)
+                                            {
+                                                ReleaseOffScreenAutoReloadKey();
+                                                _joy.SendKeyEvent(triggerAction.Key, true);
+                                                _offScreenAutoHeldKey = triggerAction.Key;
+                                                _offScreenAutoActiveAction = triggerAction.Clone();
+                                            }
+                                        }
+
+                                        if (!_osTriggerReloadWasActive)
+                                        {
+                                            // Rising edge of a new deliberate reload press: log + rumble
+                                            // (EN/FR: Front montant d'un nouvel appui reload délibéré : log + vibration)
+                                            reloadTriggered = true;
+                                            TriggerReloadRumble(); // [V55y] Configurable reload rumble (EN/FR: Vibration recharge paramétrable)
+                                            SimpleLogger.Instance.Info($"[P{PlayerIndex}] Trigger reload (redirected to {triggerAction})");
+                                        }
+                                    }
+                                    else
+                                    {
+                                        ReleaseOffScreenAutoReloadKey();
                                     }
                                 }
                                 _osTriggerReloadWasActive = rawTrigger;
@@ -2613,6 +2644,72 @@ private DateTime GetNow() => DateTime.UtcNow; // EN/FR: UtcNow is faster than No
             if (Options.Instance.OffScreenAutoReloadAction != null)
                 return Options.Instance.OffScreenAutoReloadAction;
             return new ButtonAction(SpecialAction.RightMouse);
+        }
+
+        /// <summary>
+        /// EN: Effective physical input action that triggers reload rumble: per-profile override
+        /// (null = follow global), then Options.Instance.ReloadRumbleTriggerAction, then RightMouse.
+        /// FR: Action physique effective déclenchant la vibration de rechargement : override par profil
+        /// (null = suivre le global), puis Options.Instance.ReloadRumbleTriggerAction, puis RightMouse.
+        /// </summary>
+        private ButtonAction ResolveReloadRumbleTriggerAction()
+        {
+            if (_playerMappings != null && _playerMappings.ReloadRumbleTriggerActionOverride != null)
+                return _playerMappings.ReloadRumbleTriggerActionOverride;
+            if (Options.Instance.ReloadRumbleTriggerAction != null)
+                return Options.Instance.ReloadRumbleTriggerAction;
+            return new ButtonAction(SpecialAction.RightMouse);
+        }
+
+        private bool IsReloadRumbleTriggerPressed(ButtonAction action, ButtonState buttons, NunchukState nunchuk, bool hasNunchuk,
+            bool mLeft, bool mRight, bool mMiddle, bool mWheelUp, bool mWheelDown)
+        {
+            if (action == null) return mRight;
+            switch (action.Special)
+            {
+                case SpecialAction.LeftMouse: return mLeft;
+                case SpecialAction.RightMouse: return mRight;
+                case SpecialAction.MiddleMouse: return mMiddle;
+                case SpecialAction.MouseWheelUp: return mWheelUp;
+                case SpecialAction.MouseWheelDown: return mWheelDown;
+            }
+
+            if (action.Key != System.Windows.Forms.Keys.None)
+                return IsKeyActionPressed(action.Key, buttons, nunchuk, hasNunchuk);
+
+            return false;
+        }
+
+        private bool IsKeyActionPressed(System.Windows.Forms.Keys key, ButtonState buttons, NunchukState nunchuk, bool hasNunchuk)
+        {
+            if (_playerMappings == null)
+            {
+                _playerMappings = Options.Instance.GetMappingsForPlayer(PlayerIndex);
+                if (_playerMappings == null) return false;
+            }
+
+            if (_playerMappings.WiiA != null && _playerMappings.WiiA.Special == SpecialAction.None && _playerMappings.WiiA.Key == key && buttons.A && !HotkeyManager.IsButtonConsumed(PlayerIndex, "A")) return true;
+            if (_playerMappings.WiiB != null && _playerMappings.WiiB.Special == SpecialAction.None && _playerMappings.WiiB.Key == key && buttons.B && !HotkeyManager.IsButtonConsumed(PlayerIndex, "B")) return true;
+            if (_playerMappings.WiiUp != null && _playerMappings.WiiUp.Special == SpecialAction.None && _playerMappings.WiiUp.Key == key && buttons.Up && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Up")) return true;
+            if (_playerMappings.WiiDown != null && _playerMappings.WiiDown.Special == SpecialAction.None && _playerMappings.WiiDown.Key == key && buttons.Down && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Down")) return true;
+            if (_playerMappings.WiiLeft != null && _playerMappings.WiiLeft.Special == SpecialAction.None && _playerMappings.WiiLeft.Key == key && buttons.Left && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Left")) return true;
+            if (_playerMappings.WiiRight != null && _playerMappings.WiiRight.Special == SpecialAction.None && _playerMappings.WiiRight.Key == key && buttons.Right && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Right")) return true;
+            if (_playerMappings.WiiOne != null && _playerMappings.WiiOne.Special == SpecialAction.None && _playerMappings.WiiOne.Key == key && buttons.One && !HotkeyManager.IsButtonConsumed(PlayerIndex, "One")) return true;
+            if (_playerMappings.WiiTwo != null && _playerMappings.WiiTwo.Special == SpecialAction.None && _playerMappings.WiiTwo.Key == key && buttons.Two && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Two")) return true;
+            if (_playerMappings.WiiPlus != null && _playerMappings.WiiPlus.Special == SpecialAction.None && _playerMappings.WiiPlus.Key == key && buttons.Plus && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Plus")) return true;
+            if (_playerMappings.WiiMinus != null && _playerMappings.WiiMinus.Special == SpecialAction.None && _playerMappings.WiiMinus.Key == key && buttons.Minus && !HotkeyManager.IsButtonConsumed(PlayerIndex, "Minus")) return true;
+
+            if (hasNunchuk)
+            {
+                if (_playerMappings.NunC != null && _playerMappings.NunC.Special == SpecialAction.None && _playerMappings.NunC.Key == key && nunchuk.C && !HotkeyManager.IsButtonConsumed(PlayerIndex, "NunC")) return true;
+                if (_playerMappings.NunZ != null && _playerMappings.NunZ.Special == SpecialAction.None && _playerMappings.NunZ.Key == key && nunchuk.Z && !HotkeyManager.IsButtonConsumed(PlayerIndex, "NunZ")) return true;
+                if (_playerMappings.NunUp != null && _playerMappings.NunUp.Special == SpecialAction.None && _playerMappings.NunUp.Key == key && nunchuk.Joystick.Y > 0.3f && !HotkeyManager.IsButtonConsumed(PlayerIndex, "NunUp")) return true;
+                if (_playerMappings.NunDown != null && _playerMappings.NunDown.Special == SpecialAction.None && _playerMappings.NunDown.Key == key && nunchuk.Joystick.Y < -0.3f && !HotkeyManager.IsButtonConsumed(PlayerIndex, "NunDown")) return true;
+                if (_playerMappings.NunLeft != null && _playerMappings.NunLeft.Special == SpecialAction.None && _playerMappings.NunLeft.Key == key && nunchuk.Joystick.X < -0.3f && !HotkeyManager.IsButtonConsumed(PlayerIndex, "NunLeft")) return true;
+                if (_playerMappings.NunRight != null && _playerMappings.NunRight.Special == SpecialAction.None && _playerMappings.NunRight.Key == key && nunchuk.Joystick.X > 0.3f && !HotkeyManager.IsButtonConsumed(PlayerIndex, "NunRight")) return true;
+            }
+
+            return false;
         }
 
         /// <summary>

@@ -97,6 +97,7 @@ namespace WiimoteGun.Controls
             this.btnOsReloadExcludes = new System.Windows.Forms.Button();
             this.optEnableOffScreenReload = new System.Windows.Forms.CheckBox();
             this.chkReloadRumble = new System.Windows.Forms.CheckBox();
+            this.btnReloadRumbleAction = new System.Windows.Forms.Button();
             this.lblReloadRumbleIntensity = new System.Windows.Forms.Label();
             this.trkReloadRumbleIntensity = new System.Windows.Forms.TrackBar();
             this.lblReloadRumbleStyle = new System.Windows.Forms.Label();
@@ -1147,6 +1148,7 @@ namespace WiimoteGun.Controls
             this.tabGestures.Controls.Add(this.btnOsReloadExcludes);
             this.tabGestures.Controls.Add(this.optEnableOffScreenReload);
             this.tabGestures.Controls.Add(this.chkReloadRumble);
+            this.tabGestures.Controls.Add(this.btnReloadRumbleAction);
             this.tabGestures.Controls.Add(this.lblReloadRumbleIntensity);
             this.tabGestures.Controls.Add(this.trkReloadRumbleIntensity);
             this.tabGestures.Controls.Add(this.lblReloadRumbleStyle);
@@ -1295,9 +1297,9 @@ namespace WiimoteGun.Controls
             this.btnOsAutoReloadAction.Name = "btnOsAutoReloadAction";
             this.btnOsAutoReloadAction.Size = new System.Drawing.Size(134, 25);
             this.btnOsAutoReloadAction.TabIndex = 29;
-            this.btnOsAutoReloadAction.Text = "Auto: Right Click";
+            this.btnOsAutoReloadAction.Text = "Reload: Right Click";
             this.btnOsAutoReloadAction.UseVisualStyleBackColor = false;
-            this.btnOsAutoReloadAction.Visible = false;
+            this.btnOsAutoReloadAction.Visible = true;
             // 
             // btnOsReloadExcludes
             // 
@@ -1334,6 +1336,20 @@ namespace WiimoteGun.Controls
             this.chkReloadRumble.TabIndex = 1;
             this.chkReloadRumble.Text = "Reload Rumble";
             this.chkReloadRumble.UseVisualStyleBackColor = true;
+            // 
+            // btnReloadRumbleAction
+            // 
+            this.btnReloadRumbleAction.BackColor = System.Drawing.Color.DimGray;
+            this.btnReloadRumbleAction.FlatAppearance.BorderSize = 0;
+            this.btnReloadRumbleAction.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnReloadRumbleAction.Font = new System.Drawing.Font("Segoe UI Semibold", 8.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnReloadRumbleAction.ForeColor = System.Drawing.Color.White;
+            this.btnReloadRumbleAction.Location = new System.Drawing.Point(206, 100);
+            this.btnReloadRumbleAction.Name = "btnReloadRumbleAction";
+            this.btnReloadRumbleAction.Size = new System.Drawing.Size(134, 25);
+            this.btnReloadRumbleAction.TabIndex = 31;
+            this.btnReloadRumbleAction.Text = "Rumble: Right Click";
+            this.btnReloadRumbleAction.UseVisualStyleBackColor = false;
             // 
             // lblReloadRumbleIntensity
             // 
@@ -2413,6 +2429,7 @@ namespace WiimoteGun.Controls
         private System.Windows.Forms.ComboBox optGrenadeDevice;
         // [V55y] Reload rumble controls (EN/FR: Contrôles vibration rechargement)
         private System.Windows.Forms.CheckBox chkReloadRumble;
+        private System.Windows.Forms.Button btnReloadRumbleAction;
         private System.Windows.Forms.Label lblReloadRumbleIntensity;
         private System.Windows.Forms.TrackBar trkReloadRumbleIntensity;
         private System.Windows.Forms.Label lblReloadRumbleStyle;

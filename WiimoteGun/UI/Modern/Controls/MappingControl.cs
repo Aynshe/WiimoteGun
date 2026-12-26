@@ -978,8 +978,8 @@ namespace WiimoteGun.Controls
                 "Auto    = une recharge automatique est envoyée à la sortie de l'écran.");
             panel.Controls.Add(cboOsAuto);
 
-            // Custom AUTO Off-Screen Reload input button (visible ONLY when Auto is selected)
-            // (EN/FR: Bouton d'input personnalisé pour Auto Off-Screen Reload — visible UNIQUEMENT si Auto est sélectionné)
+            // Custom Off-Screen Reload input button (available for BOTH Trigger and Auto modes)
+            // (EN/FR: Bouton d'input personnalisé pour Off-Screen Reload — disponible en Trigger ET Auto)
             Button btnOsAutoAction = new Button
             {
                 ForeColor = Color.White,
@@ -991,24 +991,23 @@ namespace WiimoteGun.Controls
                 UseVisualStyleBackColor = false,
                 TextAlign = ContentAlignment.MiddleCenter,
                 AutoEllipsis = true,
-                Visible = (cboOsAuto.SelectedIndex == 1),
+                Visible = true,
                 Enabled = chkOsReload.Checked
             };
             btnOsAutoAction.FlatAppearance.BorderSize = 0;
 
             Action updateOsAutoActionBtn = () =>
             {
-                bool isAuto = cboOsAuto.SelectedIndex == 1;
-                btnOsAutoAction.Visible = isAuto;
+                btnOsAutoAction.Visible = true;
                 btnOsAutoAction.Enabled = chkOsReload.Checked;
                 if (osMappings != null && osMappings.OffScreenAutoReloadActionOverride != null)
                 {
-                    btnOsAutoAction.Text = "Auto: " + osMappings.OffScreenAutoReloadActionOverride.ToShortString();
+                    btnOsAutoAction.Text = "Reload: " + osMappings.OffScreenAutoReloadActionOverride.ToShortString();
                 }
                 else
                 {
                     ButtonAction globalAction = Options.Instance.OffScreenAutoReloadAction ?? new ButtonAction(SpecialAction.RightMouse);
-                    btnOsAutoAction.Text = "Auto: Default (" + globalAction.ToShortString() + ")";
+                    btnOsAutoAction.Text = "Reload: Default (" + globalAction.ToShortString() + ")";
                 }
             };
             updateOsAutoActionBtn();
@@ -1057,11 +1056,9 @@ namespace WiimoteGun.Controls
             chkOsReload.CheckedChanged += (s, e) => updateOsAutoActionBtn();
 
             ttOs.SetToolTip(btnOsAutoAction,
-                "Input sent automatically when going off-screen in Auto mode for this player/profile.\r\n" +
-                "Only shown when Auto is selected (Trigger redirects the fire button to right-click).\r\n" +
+                "Input sent when reloading off-screen (Trigger and Auto modes) for this player/profile.\r\n" +
                 "Default (Global) follows Options > Gestures.\r\n" +
-                "FR : Input envoyé automatiquement à la sortie de l'écran en mode Auto pour ce joueur/profil.\r\n" +
-                "Affiché uniquement en mode Auto (Trigger reste manuel).\r\n" +
+                "FR : Input envoyé lors du rechargement hors écran (modes Trigger et Auto) pour ce joueur/profil.\r\n" +
                 "Default (Global) suit Options > Gestures.");
             panel.Controls.Add(btnOsAutoAction);
             tcY += 26;
@@ -1220,6 +1217,89 @@ namespace WiimoteGun.Controls
 
             panel.Controls.Add(lblRrIntensity);
             panel.Controls.Add(cboRrIntensity);
+
+            // Per-profile Reload Rumble trigger input button (placed on Rumble Intensity row,
+            // below "Rumble Output", aligned with the off-screen reload input button)
+            // (EN/FR: Bouton d'input déclencheur Reload Rumble par profil, placé sous « Rumble Output »)
+            Button btnReloadRumbleAction = new Button
+            {
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.0F),
+                Location = new Point(startX + 232, tcY),
+                Size = new Size(233, 22),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(60, 60, 65),
+                UseVisualStyleBackColor = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoEllipsis = true,
+                Enabled = chkReloadRumble.Checked
+            };
+            btnReloadRumbleAction.FlatAppearance.BorderSize = 0;
+
+            Action updateReloadRumbleActionBtn = () =>
+            {
+                btnReloadRumbleAction.Enabled = chkReloadRumble.Checked;
+                if (osMappings != null && osMappings.ReloadRumbleTriggerActionOverride != null)
+                {
+                    btnReloadRumbleAction.Text = "Rumble: " + osMappings.ReloadRumbleTriggerActionOverride.ToShortString();
+                }
+                else
+                {
+                    ButtonAction globalAction = Options.Instance.ReloadRumbleTriggerAction ?? new ButtonAction(SpecialAction.RightMouse);
+                    btnReloadRumbleAction.Text = "Rumble: Default (" + globalAction.ToShortString() + ")";
+                }
+            };
+            updateReloadRumbleActionBtn();
+            chkReloadRumble.CheckedChanged += (s, e) => updateReloadRumbleActionBtn();
+
+            btnReloadRumbleAction.Click += (s, e) =>
+            {
+                if (osMappings == null) return;
+                var menu = new ContextMenuStrip();
+                Action<ButtonAction> setOverride = (chosen) =>
+                {
+                    osMappings.ReloadRumbleTriggerActionOverride = chosen != null ? chosen.Clone() : null;
+                    updateReloadRumbleActionBtn();
+                    Options.Instance.Save();
+                    RemapProfileManager.PersistReloadRumbleOverrides(false);
+                };
+
+                menu.Items.Add("Default (Global)", null, (ms, me) => setOverride(null));
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("None", null, (ms, me) => setOverride(new ButtonAction()));
+                menu.Items.Add("Mouse Left Click", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.LeftMouse)));
+                menu.Items.Add("Mouse Right Click", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.RightMouse)));
+                menu.Items.Add("Mouse Middle Click", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.MiddleMouse)));
+                menu.Items.Add("Mouse Wheel Up", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.MouseWheelUp)));
+                menu.Items.Add("Mouse Wheel Down", null, (ms, me) => setOverride(new ButtonAction(SpecialAction.MouseWheelDown)));
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Keyboard Key...", null, (ms, me) =>
+                {
+                    using (var keyDialog = new KeySelectorDialog())
+                    {
+                        if (keyDialog.ShowDialog(this.FindForm()) == DialogResult.OK && keyDialog.SelectedKey != Keys.None)
+                        {
+                            setOverride(new ButtonAction(keyDialog.SelectedKey));
+                        }
+                    }
+                });
+
+                menu.Closed += (ms, me) =>
+                {
+                    try { this.BeginInvoke((Action)(() => menu.Dispose())); }
+                    catch { menu.Dispose(); }
+                };
+                menu.Show(btnReloadRumbleAction, new Point(0, btnReloadRumbleAction.Height));
+            };
+
+            ttOs.SetToolTip(btnReloadRumbleAction,
+                "Physical input action that triggers reload rumble for this player/profile.\r\n" +
+                "If another input is selected, Right Click (Button A) no longer triggers the rumble.\r\n" +
+                "Default (Global) follows Options > Gestures.\r\n" +
+                "FR : Action physique qui déclenche la vibration de rechargement pour ce joueur/profil.\r\n" +
+                "Si un autre input est choisi, le Clic droit (Bouton A) ne déclenche plus la vibration.\r\n" +
+                "Default (Global) suit Options > Gestures.");
+            panel.Controls.Add(btnReloadRumbleAction);
             tcY += 26;
 
             // 2) TC Cover auto-reload (Time Crisis)

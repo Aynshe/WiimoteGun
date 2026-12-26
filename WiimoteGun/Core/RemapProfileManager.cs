@@ -428,14 +428,63 @@ namespace WiimoteGun
                     target.ReloadRumbleOverride = -1;
                     target.ReloadRumbleIntensityOverride = -1;
                     target.ReloadRumbleStyleOverride = -1;
+                    target.ReloadRumbleTriggerActionOverride = null;
                 }
                 else
                 {
                     target.ReloadRumbleOverride = live.ReloadRumbleOverride;
                     target.ReloadRumbleIntensityOverride = live.ReloadRumbleIntensityOverride;
                     target.ReloadRumbleStyleOverride = live.ReloadRumbleStyleOverride;
+                    target.ReloadRumbleTriggerActionOverride = live.ReloadRumbleTriggerActionOverride != null
+                        ? live.ReloadRumbleTriggerActionOverride.Clone()
+                        : null;
                 }
             }, resetToGlobal, "Reload Rumble");
+        }
+
+        /// <summary>
+        /// EN: Reset the selected Reload Rumble overrides ONLY in the ROOT default.remap
+        /// file on disk (never touches any custom game/emulator profile). Called when the user
+        /// changes a global reload-rumble setting in Options > Gestures.
+        /// FR: Réinitialise les overrides Reload Rumble sélectionnés UNIQUEMENT dans le fichier
+        /// default.remap RACINE sur le disque (ne touche jamais aucun profil custom jeu/émulateur).
+        /// Appelé quand l'utilisateur modifie un réglage global de vibration dans Options > Gestures.
+        /// </summary>
+        public static void ResetReloadRumbleOverridesInRootDefault(bool resetRumble, bool resetIntensity, bool resetStyle, bool resetTriggerAction)
+        {
+            try
+            {
+                if (!resetRumble && !resetIntensity && !resetStyle && !resetTriggerAction) return;
+
+                RemapProfile profile = LoadProfile(DEFAULT_PROFILE_NAME);
+                if (profile == null)
+                {
+                    profile = RemapProfile.GetFactoryDefault();
+                    profile.ProfileName = "Default";
+                }
+
+                for (int p = 1; p <= 4; p++)
+                {
+                    PlayerMappings target = p == 1 ? profile.P1Mappings
+                                          : p == 2 ? profile.P2Mappings
+                                          : p == 3 ? profile.P3Mappings
+                                          : profile.P4Mappings;
+                    if (target == null) continue;
+                    if (resetRumble) target.ReloadRumbleOverride = -1;
+                    if (resetIntensity) target.ReloadRumbleIntensityOverride = -1;
+                    if (resetStyle) target.ReloadRumbleStyleOverride = -1;
+                    if (resetTriggerAction) target.ReloadRumbleTriggerActionOverride = null;
+                }
+
+                SaveProfile(DEFAULT_PROFILE_NAME, null, profile);
+                SimpleLogger.Instance.Info(string.Format(
+                    "[Reload Rumble] Root default.remap overrides reset (rumble={0}, intensity={1}, style={2}, trigger={3})",
+                    resetRumble, resetIntensity, resetStyle, resetTriggerAction));
+            }
+            catch (Exception ex)
+            {
+                SimpleLogger.Instance.Warning("[Reload Rumble] ResetReloadRumbleOverridesInRootDefault failed: " + ex.Message);
+            }
         }
 
         /// <summary>

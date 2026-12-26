@@ -74,6 +74,16 @@ namespace WiimoteGun
         public int ReloadRumbleStyleOverride { get; set; } = -1;
 
         /// <summary>
+        /// EN: Per-profile override for the physical input action that triggers reload rumble.
+        /// null = follow Options > Gestures global setting (ReloadRumbleTriggerAction, default RightMouse).
+        /// Non-null = force this action for this player/profile.
+        /// FR: Override par profil de l'input physique déclenchant la vibration de rechargement.
+        /// null = suivre le réglage global Options > Gestures (ReloadRumbleTriggerAction, défaut RightMouse).
+        /// Non-null = forcer cette action pour ce joueur/profil.
+        /// </summary>
+        public ButtonAction ReloadRumbleTriggerActionOverride { get; set; } = null;
+
+        /// <summary>
         /// EN: TC Cover auto-reload (Time Crisis): while aiming OFF-screen, HOLD the TC
         /// button's action (cover/hide); aiming back ON-screen releases it. Inhibits the
         /// two global off-screen reload functions for this profile.
@@ -304,6 +314,9 @@ namespace WiimoteGun
             ReloadRumbleOverride = source.ReloadRumbleOverride;
             ReloadRumbleIntensityOverride = source.ReloadRumbleIntensityOverride;
             ReloadRumbleStyleOverride = source.ReloadRumbleStyleOverride;
+            ReloadRumbleTriggerActionOverride = source.ReloadRumbleTriggerActionOverride != null
+                ? source.ReloadRumbleTriggerActionOverride.Clone()
+                : null;
 
             AccelWiimoteSensitivity = source.AccelWiimoteSensitivity;
             AccelNunchukSensitivity = source.AccelNunchukSensitivity;
